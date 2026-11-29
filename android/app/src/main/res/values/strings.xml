@@ -45,6 +45,9 @@
     <string name="settings_youtube_help">watch URLを指定するとページから設定を自動取得します。未指定時は継続トークンを使用します。</string>
     <string name="settings_hint_llm_model_url">モデルファイルURL</string>
     <string name="settings_hint_llm_hf_token">HuggingFace アクセストークン</string>
+    <string name="settings_switch_use_gemini_llm">応答生成にGemini APIを使用する (OFF: ローカルLLM)</string>
+    <string name="settings_hint_gemini_api_key">Gemini API キー</string>
+    <string name="settings_hint_gemini_model_name">Geminiモデル名 (例: gemini-3.8-flash)</string>
     <string name="settings_download_model">モデルをダウンロード</string>
     <string name="settings_download_status_idle">未ダウンロード</string>
     <string name="settings_download_status_in_progress">ダウンロード中… %1$d%% (%2$s / %3$s)</string>

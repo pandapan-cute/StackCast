@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.pandapan.stackcast.domain.model.AppSettings
 import com.pandapan.stackcast.domain.model.BleConfig
+import com.pandapan.stackcast.domain.model.GeminiConfig
+import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.LlmModelConfig
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.RtmpConfig
@@ -68,6 +70,10 @@ class DataStoreSettingsRepository(
             preferences[KEY_YOUTUBE_MOCK_MODE] = settings.youtubeMockMode
             preferences[KEY_YOUTUBE_CONTINUATION] = settings.youtubeContinuation
             preferences[KEY_YOUTUBE_WATCH_URL] = settings.youtubeWatchUrl
+
+            preferences[KEY_LLM_BACKEND] = settings.llmBackend.name
+            preferences[KEY_GEMINI_API_KEY] = settings.geminiConfig.apiKey
+            preferences[KEY_GEMINI_MODEL_NAME] = settings.geminiConfig.modelName
         }
     }
 
@@ -111,7 +117,16 @@ class DataStoreSettingsRepository(
             llmModelConfig = llmModelConfig,
             youtubeMockMode = this[KEY_YOUTUBE_MOCK_MODE] ?: true,
             youtubeContinuation = this[KEY_YOUTUBE_CONTINUATION] ?: "",
-            youtubeWatchUrl = this[KEY_YOUTUBE_WATCH_URL] ?: ""
+            youtubeWatchUrl = this[KEY_YOUTUBE_WATCH_URL] ?: "",
+            llmBackend = this[KEY_LLM_BACKEND]
+                ?.let { name -> LlmBackend.entries.firstOrNull { it.name == name } }
+                ?: LlmBackend.LOCAL,
+            geminiConfig = GeminiConfig(
+                apiKey = this[KEY_GEMINI_API_KEY] ?: "",
+                modelName = this[KEY_GEMINI_MODEL_NAME]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: GeminiConfig.DEFAULT_MODEL_NAME
+            )
         )
     }
 
@@ -139,5 +154,8 @@ class DataStoreSettingsRepository(
         val KEY_YOUTUBE_MOCK_MODE = booleanPreferencesKey("youtube_mock_mode")
         val KEY_YOUTUBE_CONTINUATION = stringPreferencesKey("youtube_continuation")
         val KEY_YOUTUBE_WATCH_URL = stringPreferencesKey("youtube_watch_url")
+        val KEY_LLM_BACKEND = stringPreferencesKey("llm_backend")
+        val KEY_GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val KEY_GEMINI_MODEL_NAME = stringPreferencesKey("gemini_model_name")
     }
 }

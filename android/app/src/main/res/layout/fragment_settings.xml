@@ -292,6 +292,40 @@
             android:layout_marginTop="4dp"
             android:text="@string/settings_download_status_idle" />
 
+        <!-- 応答生成LLM (ローカル / Gemini API) 切り替えセクション -->
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_use_gemini_llm"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/settings_switch_use_gemini_llm" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/settings_hint_gemini_api_key">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/et_gemini_api_key"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/settings_hint_gemini_model_name">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/et_gemini_model_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- YouTubeコメントセクション -->
         <TextView
             android:layout_width="wrap_content"

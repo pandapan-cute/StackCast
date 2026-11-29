@@ -98,12 +98,21 @@ flowchart TD
 
 Liveモードでは、YouTube Liveチャットの取得にInnertube継続トークンが必要です。YouTube Data APIのAPIキーや配信IDではありません。
 
-1. 対象のYouTube Live配信をブラウザで開き、チャットを表示します。
-2. ブラウザの開発者ツールで **Network** を開き、`live_chat/get_live_chat` のリクエストを検索します。
-3. リクエストの **Payload** にある `continuation` の値をコピーします。
-4. StackCastの設定画面で「モックコメントを使用する」を無効にし、その値を「Innertube継続トークン (Liveモード)」へ入力して保存します。
+1. Stackcastの設定画面で「モックコメントを使用する」を無効にします。
+2. 対象のYouTube Live配信をブラウザで開き動画視聴ページを開きます。
+3. StackCastの設定画面で、動画視聴ページのURLを「YouTube動画URL」欄に入力します。(**動画IDの更新が必要**)
+4. ブラウザの開発者ツールで **Network** を開き、`live_chat/get_live_chat` のリクエストを検索します。
+5. リクエストの **Payload** にある `continuation` の値をコピーします。
+6. StackCastの設定画面で「モックコメントを使用する」を無効にし、その値を「Innertube継続トークン (Liveモード)」へ入力して保存します。
 
 継続トークンは配信・チャットセッションに依存するため、配信開始後に取得した最新の値を使用してください。トークンは認証情報と同様に扱い、公開リポジトリや第三者へ共有しないでください。YouTube側の内部仕様変更により取得手順や有効期間が変わる場合があります。実際のコメント取得が不要な開発・テスト時は、モックモードを使用してください。
+
+#### Gemini API設定
+
+[Google AI Studio APIキー取得ページ](https://aistudio.google.com/api-keys)
+
+1. 上記ページにアクセスし、APIキーを取得します。
+2. 取得したAPIキーをアプリのGemini APIキー欄に入力します。
 
 #### ローカルLLM設定
 

@@ -1,6 +1,7 @@
 package com.pandapan.stackcast.domain.services
 
 import com.pandapan.stackcast.domain.model.LiveComment
+import com.pandapan.stackcast.domain.model.ConversationTurn
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,21 +44,21 @@ class PersonaPromptBuilderTest {
     }
 
     @Test
-    fun `システムプロンプトが空欄でも英語の既定指示が使われる`() {
+    fun `システムプロンプトが空欄でも日本語の既定指示が使われる`() {
         val blankPersona = persona.copy(systemPrompt = "")
 
         val prompt = builder.buildPrompt(blankPersona, comment)
 
-        assertTrue(prompt.contains("You are StackCast's live-stream assistant."))
-        assertTrue(prompt.contains("Reply in natural, idiomatic Japanese."))
+        assertTrue(prompt.contains("あなたはライブ配信のAIキャラクターです。"))
+        assertFalse(prompt.contains("You are StackCast"))
     }
 
     @Test
-    fun `出力言語は日本語に固定される`() {
+    fun `応答ルールは文の途切れと英語出力を防ぐ指示を含む`() {
         val prompt = builder.buildPrompt(persona, comment)
 
-        assertTrue(prompt.contains("Final answers must be written in natural Japanese."))
-        assertTrue(prompt.contains("Think in English if needed"))
+        assertTrue(prompt.contains("文は必ず最後まで書き切る。"))
+        assertTrue(prompt.contains("英語では答えない。"))
     }
 
     @Test
@@ -72,25 +73,73 @@ class PersonaPromptBuilderTest {
     fun `プロンプトに連続反復を避ける応答ルールが含まれる`() {
         val prompt = builder.buildPrompt(persona, comment)
 
-        assertTrue(prompt.contains("同じ語句、同じ数字、同じ文の連続反復は避け"))
+        assertTrue(prompt.contains("同じ語句や文を繰り返さない。"))
     }
 
     @Test
-    fun `会話履歴が空の場合は履歴なしラベルが挿入される`() {
+    fun `プロンプトに直接回答と結論先出しのルールが含まれる`() {
+        val prompt = builder.buildPrompt(persona, comment)
+
+        assertTrue(prompt.contains("最新コメントに直接答える。"))
+        assertTrue(prompt.contains("結論と具体的な答えを先に示す。"))
+    }
+
+    @Test
+    fun `応答例は含めずトークン数を抑える`() {
+        val prompt = builder.buildPrompt(persona, comment)
+
+        assertFalse(prompt.contains("【応答例】"))
+        assertFalse(prompt.contains("カレーはどう？"))
+    }
+
+    @Test
+    fun `空の項目は見出しごと省略される`() {
+        val emptyPersona = PersonaPrompt(systemPrompt = "役割")
+
+        val prompt = builder.buildPrompt(emptyPersona, comment)
+
+        assertFalse(prompt.contains("【キャラクター】"))
+        assertFalse(prompt.contains("【語尾】"))
+        assertFalse(prompt.contains("【禁止】"))
+        assertFalse(prompt.contains("【直前の会話】"))
+    }
+
+    @Test
+    fun `直前の会話は直近3件だけプロンプトに含まれる`() {
+        val history = (1..5).map { i ->
+            ConversationTurn(
+                comment = LiveComment("history-$i", "視聴者$i", "コメント$i", 1_700_000_000_000L),
+                responseText = "返答$i"
+            )
+        }
+
+        val prompt = builder.buildPrompt(persona, comment, conversationHistory = history)
+
+        assertFalse(prompt.contains("コメント2"))
+        assertTrue(prompt.contains("視聴者(視聴者3): コメント3"))
+        assertTrue(prompt.contains("AI: 返答5"))
+    }
+
+    @Test
+    fun `会話履歴が空の場合は履歴の見出しが挿入されない`() {
         val prompt = builder.buildPrompt(persona, comment, conversationHistory = emptyList())
 
-        assertTrue(prompt.contains("会話履歴なし"))
+        assertFalse(prompt.contains("【直前の会話】"))
     }
 
     @Test
     fun `会話履歴が渡された場合は全ての履歴行がプロンプトに含まれる`() {
-        val history = listOf("視聴者B: 前回の配信面白かったです", "AI: ありがとうございます！")
+        val history = listOf(
+            ConversationTurn(
+                comment = LiveComment("history-1", "視聴者B", "前回の配信面白かったです", 1_700_000_000_000L),
+                responseText = "ありがとうございます！"
+            )
+        )
 
         val prompt = builder.buildPrompt(persona, comment, conversationHistory = history)
 
-        history.forEach { line ->
-            assertTrue(prompt.contains(line))
-        }
+        assertTrue(prompt.contains("視聴者(視聴者B): 前回の配信面白かったです"))
+        assertTrue(prompt.contains("AI: ありがとうございます！"))
     }
 
     @Test

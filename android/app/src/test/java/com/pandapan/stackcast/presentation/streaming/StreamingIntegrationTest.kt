@@ -6,6 +6,7 @@ import com.pandapan.stackcast.domain.model.LiveComment
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.StreamSession
 import com.pandapan.stackcast.domain.model.StreamingState
+import com.pandapan.stackcast.domain.ports.LlmInferencePort
 import com.pandapan.stackcast.infrastructure.ble.FakeStackChanAdapter
 import com.pandapan.stackcast.infrastructure.llm.MockLlmInferenceEngine
 import com.pandapan.stackcast.infrastructure.rtmp.MockRtmpEncoderEngine
@@ -21,6 +22,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -134,7 +136,7 @@ class StreamingIntegrationTest {
             audioSink = RecordingRtmpAudioSink(),
             stackChanPort = stackChan
         )
-        val testComment = LiveComment("c1", "テスト視聴者", "こんにちは！", 1000L)
+        val testComment = LiveComment("c1", "テスト視聴者", "こんにちは！", System.currentTimeMillis())
         val mockChatPort = object : com.pandapan.stackcast.domain.ports.YouTubeChatPort {
             override fun comments() = flowOf(testComment)
         }
@@ -145,5 +147,61 @@ class StreamingIntegrationTest {
         assertEquals(testComment, viewModel.latestComment.value)
         assertNotNull(viewModel.latestResponse.value)
         assertTrue(viewModel.latestResponse.value!!.responseText.isNotEmpty())
+    }
+
+    @Test
+    fun `古いコメントは返信対象から除外される`() = runTest {
+        val viewModel = StreamingViewModel()
+        val stackChan = FakeStackChanAdapter().apply { connect("mock") }
+        val process = ProcessCommentAndRespondUseCase(
+            generateAiResponse = GenerateAiResponseUseCase(MockLlmInferenceEngine(0L), "mock"),
+            ttsPort = MockTtsEngine(millisPerCharacter = 1),
+            audioSink = RecordingRtmpAudioSink(),
+            stackChanPort = stackChan
+        )
+        val staleComment = LiveComment("old", "古い視聴者", "古いコメント", 1000L)
+        val mockChatPort = object : com.pandapan.stackcast.domain.ports.YouTubeChatPort {
+            override fun comments() = flowOf(staleComment)
+        }
+
+        viewModel.startCommentPipeline(mockChatPort, process, PersonaPrompt())
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.latestComment.value)
+        assertNull(viewModel.latestResponse.value)
+    }
+
+    @Test
+    fun `次の応答プロンプトには直前の視聴者コメントとAI返答が含まれる`() = runTest {
+        val viewModel = StreamingViewModel()
+        val stackChan = FakeStackChanAdapter().apply { connect("mock") }
+        val prompts = mutableListOf<String>()
+        val llm = object : LlmInferencePort {
+            override suspend fun generateResponse(prompt: String): Result<String> {
+                prompts.add(prompt)
+                return Result.success("返答${prompts.size}")
+            }
+
+            override fun isModelLoaded(): Boolean = true
+        }
+        val process = ProcessCommentAndRespondUseCase(
+            generateAiResponse = GenerateAiResponseUseCase(llm, "mock"),
+            ttsPort = MockTtsEngine(millisPerCharacter = 1),
+            audioSink = RecordingRtmpAudioSink(),
+            stackChanPort = stackChan
+        )
+        val firstComment = LiveComment("c1", "視聴者A", "昨日の配信で話した映画って何？", System.currentTimeMillis())
+        val secondComment = LiveComment("c2", "視聴者B", "その映画の続編も見た？", System.currentTimeMillis())
+        val mockChatPort = object : com.pandapan.stackcast.domain.ports.YouTubeChatPort {
+            override fun comments() = flowOf(firstComment, secondComment)
+        }
+
+        viewModel.startCommentPipeline(mockChatPort, process, PersonaPrompt())
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(2, prompts.size)
+        assertTrue(prompts[1].contains("視聴者(視聴者A): 昨日の配信で話した映画って何？"))
+        assertTrue(prompts[1].contains("AI: 返答1"))
+        assertTrue(prompts[1].contains("視聴者B: その映画の続編も見た？"))
     }
 }

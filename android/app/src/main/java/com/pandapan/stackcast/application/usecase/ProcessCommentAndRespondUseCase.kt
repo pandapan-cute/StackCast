@@ -1,6 +1,7 @@
 package com.pandapan.stackcast.application.usecase
 
 import com.pandapan.stackcast.domain.model.AiResponse
+import com.pandapan.stackcast.domain.model.ConversationTurn
 import com.pandapan.stackcast.domain.model.LiveComment
 import com.pandapan.stackcast.domain.model.LipSyncMotion
 import com.pandapan.stackcast.domain.model.PersonaPrompt
@@ -27,12 +28,12 @@ class ProcessCommentAndRespondUseCase(
      *
      * @param comment 対象コメント。
      * @param persona 応答に適用するペルソナ。
-     * @param conversationHistory 直前の応答履歴。
+     * @param conversationHistory 直前までの会話履歴 (コメントとAI返答の組)。
      */
     suspend operator fun invoke(
         comment: LiveComment,
         persona: PersonaPrompt,
-        conversationHistory: List<String> = emptyList()
+        conversationHistory: List<ConversationTurn> = emptyList()
     ): Result<PipelineResult> {
         logger.info(TAG, "start comment pipeline: commentId=${comment.id}, author=${comment.author}, textLength=${comment.text.length}")
 

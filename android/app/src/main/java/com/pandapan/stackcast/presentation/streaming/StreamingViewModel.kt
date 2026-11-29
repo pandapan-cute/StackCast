@@ -6,6 +6,7 @@ import com.pandapan.stackcast.application.usecase.StartStreamingUseCase
 import com.pandapan.stackcast.application.usecase.StopStreamingUseCase
 import com.pandapan.stackcast.application.usecase.ProcessCommentAndRespondUseCase
 import com.pandapan.stackcast.domain.model.AiResponse
+import com.pandapan.stackcast.domain.model.ConversationTurn
 import com.pandapan.stackcast.domain.model.LiveComment
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.PipelineState
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -161,15 +164,21 @@ class StreamingViewModel : ViewModel() {
         if (pipelineJob?.isActive == true) return
         _pipelineState.value = PipelineState.Listening
         pipelineJob = viewModelScope.launch {
-            val history = ArrayDeque<String>()
+            val history = ArrayDeque<ConversationTurn>()
             try {
-                chat.comments().collect { comment ->
+                chat.comments()
+                    // 配信の文脈から外れた古いコメントには返信しないよう、一定時間より古いものを除外する。
+                    .filter { comment -> isFreshComment(comment) }
+                    // 処理中に届いた待ちコメントは捨て、常に最新の1件だけを処理する。
+                    // 処理が遅れても古い順に溜まり続けないようにするため。
+                    .conflate()
+                    .collect { comment ->
                     _latestComment.value = comment
                     _pipelineState.value = PipelineState.Processing(comment)
                     processCommentAndRespond(comment, persona, history.toList())
                         .onSuccess { result ->
                             _latestResponse.value = result.response
-                            history.addLast(result.response.responseText)
+                            history.addLast(ConversationTurn(comment, result.response.responseText))
                             if (history.size > MAX_HISTORY_SIZE) history.removeFirst()
                             _pipelineState.value = PipelineState.Completed(comment, result.response)
                         }
@@ -266,5 +275,17 @@ class StreamingViewModel : ViewModel() {
         /** 再接続の初期待機時間 (ms)。試行毎に倍加させる (指数バックオフ)。 */
         const val INITIAL_BACKOFF_MILLIS = 2_000L
         const val MAX_HISTORY_SIZE = 10
+
+        /** 返信対象とみなすコメントの最大経過時間 (ms)。これより古いコメントは処理しない。 */
+        const val MAX_COMMENT_AGE_MILLIS = 30_000L
     }
+
+    /**
+     * コメントが返信対象として新しいかを判定する。
+     *
+     * @param comment 判定対象のコメント。
+     * @return 受信時刻から [MAX_COMMENT_AGE_MILLIS] 以内なら true。
+     */
+    private fun isFreshComment(comment: LiveComment): Boolean =
+        System.currentTimeMillis() - comment.timestamp <= MAX_COMMENT_AGE_MILLIS
 }

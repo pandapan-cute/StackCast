@@ -20,8 +20,10 @@ import com.pandapan.stackcast.databinding.FragmentSettingsBinding
 import com.pandapan.stackcast.domain.model.AppSettings
 import com.pandapan.stackcast.domain.model.AvatarExpression
 import com.pandapan.stackcast.domain.model.BleConfig
+import com.pandapan.stackcast.domain.model.GeminiConfig
 import com.pandapan.stackcast.domain.model.LipOpening
 import com.pandapan.stackcast.domain.model.LipSyncMotion
+import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.LlmModelConfig
 import com.pandapan.stackcast.domain.model.ModelDownloadState
 import com.pandapan.stackcast.domain.model.PersonaPrompt
@@ -358,6 +360,10 @@ class SettingsFragment : Fragment() {
             switchYoutubeMock.isChecked = settings.youtubeMockMode
             etYoutubeContinuation.setTextIfChanged(settings.youtubeContinuation)
             etYoutubeWatchUrl.setTextIfChanged(settings.youtubeWatchUrl)
+
+            switchUseGeminiLlm.isChecked = settings.llmBackend == LlmBackend.GEMINI
+            etGeminiApiKey.setTextIfChanged(settings.geminiConfig.apiKey)
+            etGeminiModelName.setTextIfChanged(settings.geminiConfig.modelName)
         }
     }
 
@@ -408,7 +414,26 @@ class SettingsFragment : Fragment() {
             llmModelConfig = collectLlmModelConfig(),
             youtubeMockMode = binding.switchYoutubeMock.isChecked,
             youtubeContinuation = binding.etYoutubeContinuation.text?.toString().orEmpty(),
-            youtubeWatchUrl = binding.etYoutubeWatchUrl.text?.toString().orEmpty()
+            youtubeWatchUrl = binding.etYoutubeWatchUrl.text?.toString().orEmpty(),
+            llmBackend = collectLlmBackend(),
+            geminiConfig = collectGeminiConfig()
+        )
+    }
+
+    /** Gemini切り替えスイッチの状態から [LlmBackend] を決定する。 */
+    private fun collectLlmBackend(): LlmBackend {
+        return if (binding.switchUseGeminiLlm.isChecked) LlmBackend.GEMINI else LlmBackend.LOCAL
+    }
+
+    /**
+     * Gemini関連のフォーム入力値から [GeminiConfig] を組み立てる。
+     * モデル名が空の場合は既定のモデルコードを用いる。
+     */
+    private fun collectGeminiConfig(): GeminiConfig {
+        return GeminiConfig(
+            apiKey = binding.etGeminiApiKey.text?.toString().orEmpty().trim(),
+            modelName = binding.etGeminiModelName.text?.toString().orEmpty().trim()
+                .takeIf { it.isNotEmpty() } ?: GeminiConfig.DEFAULT_MODEL_NAME
         )
     }
 

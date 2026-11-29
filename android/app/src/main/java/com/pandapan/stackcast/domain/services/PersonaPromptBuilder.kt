@@ -1,6 +1,7 @@
 package com.pandapan.stackcast.domain.services
 
 import com.pandapan.stackcast.domain.model.LiveComment
+import com.pandapan.stackcast.domain.model.ConversationTurn
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 
 /**
@@ -20,53 +21,39 @@ class PersonaPromptBuilder {
      *
      * @param persona 適用するキャラクターのペルソナ設定。
      * @param comment 応答対象となる最新のライブコメント。
-     * @param conversationHistory 直前までの会話履歴 (発話テキストの時系列リスト、古い順)。
+     * @param conversationHistory 直前までの会話履歴 (コメントとAI返答の組、古い順)。
      * @return LLMに渡す単一テキストプロンプト。
      */
     fun buildPrompt(
         persona: PersonaPrompt,
         comment: LiveComment,
-        conversationHistory: List<String> = emptyList()
+        conversationHistory: List<ConversationTurn> = emptyList()
     ): String {
-        val systemPrompt = persona.systemPrompt.ifBlank { DEFAULT_SYSTEM_PROMPT }
-        val ngWordsSection = if (persona.ngWords.isEmpty()) {
-            NONE_LABEL
-        } else {
-            persona.ngWords.joinToString(separator = "、")
-        }
-
-        val historySection = if (conversationHistory.isEmpty()) {
-            NO_HISTORY_LABEL
-        } else {
-            conversationHistory.joinToString(separator = "\n") { "- $it" }
-        }
+        // 毎回送るプロンプトのトークン数を抑えるため、空の項目は見出しごと省略する。
+        // 履歴は直近のやり取りだけ渡し、古い文脈で返答が引きずられないようにする。
+        val recentHistory = conversationHistory.takeLast(MAX_PROMPT_HISTORY_TURNS)
 
         return buildString {
-            appendLine(SECTION_SYSTEM_PROMPT)
-            appendLine(systemPrompt)
-            appendLine()
-            appendLine(SECTION_OUTPUT_LANGUAGE)
-            appendLine(OUTPUT_LANGUAGE_RULE_TEXT)
-            appendLine()
-            appendLine(SECTION_CHARACTER_SETTING)
-            appendLine(persona.characterSetting.ifBlank { NONE_LABEL })
-            appendLine()
-            appendLine(SECTION_ENDING_RULE)
-            appendLine(persona.endingRule.ifBlank { NOT_SPECIFIED_LABEL })
-            appendLine()
-            appendLine(SECTION_NG_WORDS)
-            appendLine(ngWordsSection)
-            appendLine()
-            appendLine(SECTION_HISTORY)
-            appendLine(historySection)
-            appendLine()
-            appendLine(SECTION_LATEST_COMMENT)
+            appendLine(persona.systemPrompt.ifBlank { DEFAULT_SYSTEM_PROMPT })
+            if (persona.characterSetting.isNotBlank()) {
+                appendLine("【キャラクター】${persona.characterSetting}")
+            }
+            if (persona.endingRule.isNotBlank()) {
+                appendLine("【語尾】${persona.endingRule}")
+            }
+            if (persona.ngWords.isNotEmpty()) {
+                appendLine("【禁止】${persona.ngWords.joinToString(separator = "、")}")
+            }
+            if (recentHistory.isNotEmpty()) {
+                appendLine("【直前の会話】")
+                recentHistory.forEach { turn ->
+                    appendLine("視聴者(${turn.comment.author}): ${turn.comment.text}")
+                    appendLine("AI: ${turn.responseText}")
+                }
+            }
+            appendLine("【最新コメント】")
             appendLine("${comment.author}: ${comment.text}")
-            appendLine()
-            appendLine(SECTION_RESPONSE_RULE)
-            appendLine(RESPONSE_RULE_TEXT)
-            appendLine()
-            append(INSTRUCTION_FOOTER)
+            append(RESPONSE_RULE_TEXT)
         }
     }
 
@@ -161,25 +148,19 @@ class PersonaPromptBuilder {
     }
 
     private companion object {
-        const val NONE_LABEL = "なし"
-        const val NOT_SPECIFIED_LABEL = "指定なし"
-        const val NO_HISTORY_LABEL = "(会話履歴なし)"
+        /** プロンプトに含める直前の会話の最大件数。 */
+        const val MAX_PROMPT_HISTORY_TURNS = 3
 
-        const val SECTION_SYSTEM_PROMPT = "【システムプロンプト】"
-        const val SECTION_CHARACTER_SETTING = "【キャラクター設定】"
-        const val SECTION_ENDING_RULE = "【語尾ルール】"
-        const val SECTION_OUTPUT_LANGUAGE = "【出力言語】"
-        const val SECTION_NG_WORDS = "【禁止ワード】"
-        const val SECTION_HISTORY = "【直前の会話履歴】"
-        const val SECTION_LATEST_COMMENT = "【最新コメント】"
-        const val SECTION_RESPONSE_RULE = "【応答ルール】"
+        /** 設定画面のシステムプロンプトが空の場合に使う既定の役割指示。 */
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are StackCast's live-stream assistant. Reply in natural, idiomatic Japanese. Keep answers short, warm, and easy to speak aloud. Avoid repetition, filler words, and unnatural sentence breaks."
-        const val OUTPUT_LANGUAGE_RULE_TEXT =
-            "Final answers must be written in natural Japanese. Think in English if needed, but do not output English unless the viewer explicitly asks for it."
-        const val RESPONSE_RULE_TEXT = "同じ語句、同じ数字、同じ文の連続反復は避け、短く自然に返答してください。"
-        const val INSTRUCTION_FOOTER =
-            "上記のキャラクター設定・語尾ルール・禁止ワードを厳守し、最新コメントに返答してください。"
+            "あなたはライブ配信のAIキャラクターです。視聴者のコメントに明るく親しみやすく答えてください。"
+
+        /** 応答の品質ルール。重複指示を避け、文の途中切れと英語出力を防ぐ。 */
+        const val RESPONSE_RULE_TEXT =
+            "【ルール】\n" +
+                "- 最新コメントに直接答える。質問には結論と具体的な答えを先に示す。\n" +
+                "- 1〜2文の短い日本語の口語にする。文は必ず最後まで書き切る。\n" +
+                "- 同じ語句や文を繰り返さない。英語では答えない。"
 
         /** 語尾ルール適用時に一旦取り除き、後で付け直す句読点の一覧。 */
         val TRAILING_PUNCTUATIONS = listOf("。", "！", "？", "!", "?", ".", "、")

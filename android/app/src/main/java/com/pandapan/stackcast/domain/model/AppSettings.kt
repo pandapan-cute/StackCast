@@ -13,6 +13,8 @@ package com.pandapan.stackcast.domain.model
  * @property youtubeMockMode YouTubeの代わりにモックコメントを使うかどうか。
  * @property youtubeContinuation Innertubeチャット取得に使う継続トークン。
  * @property youtubeWatchUrl YouTube Liveのwatch URL。
+ * @property llmBackend 応答生成に使うLLMの接続先 (ローカル / Gemini API)。
+ * @property geminiConfig Gemini API の接続設定。[llmBackend] が [LlmBackend.GEMINI] の場合に使用する。
  */
 data class AppSettings(
     val rtmpConfig: RtmpConfig = RtmpConfig(),
@@ -21,5 +23,7 @@ data class AppSettings(
     val llmModelConfig: LlmModelConfig = LlmModelConfig(),
     val youtubeMockMode: Boolean = true,
     val youtubeContinuation: String = "",
-    val youtubeWatchUrl: String = ""
+    val youtubeWatchUrl: String = "",
+    val llmBackend: LlmBackend = LlmBackend.LOCAL,
+    val geminiConfig: GeminiConfig = GeminiConfig()
 )

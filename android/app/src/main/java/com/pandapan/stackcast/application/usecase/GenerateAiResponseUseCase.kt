@@ -1,6 +1,7 @@
 package com.pandapan.stackcast.application.usecase
 
 import com.pandapan.stackcast.domain.model.AiResponse
+import com.pandapan.stackcast.domain.model.ConversationTurn
 import com.pandapan.stackcast.domain.model.LiveComment
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.ports.LlmInferencePort
@@ -28,14 +29,14 @@ class GenerateAiResponseUseCase(
      *
      * @param comment 応答対象のライブコメント。
      * @param persona 適用するキャラクターのペルソナ設定。
-     * @param conversationHistory 直前までの会話履歴 (古い順)。
+     * @param conversationHistory 直前までの会話履歴 (コメントとAI返答の組、古い順)。
      * @return 成功時は [AiResponse] を含む [Result.success]、
      *   LLM推論に失敗した場合は [Result.failure] を返す。
      */
     suspend operator fun invoke(
         comment: LiveComment,
         persona: PersonaPrompt,
-        conversationHistory: List<String> = emptyList()
+        conversationHistory: List<ConversationTurn> = emptyList()
     ): Result<AiResponse> {
         val prompt = personaPromptBuilder.buildPrompt(persona, comment, conversationHistory)
 

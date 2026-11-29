@@ -22,14 +22,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import com.pandapan.stackcast.R
 import com.pandapan.stackcast.databinding.FragmentStreamingBinding
+import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.StreamSession
 import com.pandapan.stackcast.domain.model.StreamingState
 import com.pandapan.stackcast.domain.model.PipelineState
+import com.pandapan.stackcast.domain.ports.LlmInferencePort
 import com.pandapan.stackcast.domain.ports.StackChanPort
 import com.pandapan.stackcast.application.usecase.GenerateAiResponseUseCase
 import com.pandapan.stackcast.application.usecase.ProcessCommentAndRespondUseCase
 import com.pandapan.stackcast.infrastructure.DataStoreSettingsRepository
 import com.pandapan.stackcast.infrastructure.ble.FakeStackChanAdapter
+import com.pandapan.stackcast.infrastructure.llm.GeminiLlmInferenceEngine
 import com.pandapan.stackcast.infrastructure.llm.MockLlmInferenceEngine
 import com.pandapan.stackcast.infrastructure.llm.MediaPipeLlmInferenceEngine
 import com.pandapan.stackcast.infrastructure.llm.llmModelFile
@@ -237,11 +240,19 @@ class StreamingFragment : Fragment() {
                 watchUrl = settings.youtubeWatchUrl
             )
         }
-        val llm = if (settings.youtubeMockMode) {
-            MockLlmInferenceEngine()
-        } else {
-            MediaPipeLlmInferenceEngine(requireContext(), requireContext().llmModelFile().absolutePath)
+        val llm: LlmInferencePort = when {
+            settings.youtubeMockMode -> MockLlmInferenceEngine()
+            settings.llmBackend == LlmBackend.GEMINI -> GeminiLlmInferenceEngine(
+                apiKey = settings.geminiConfig.apiKey,
+                modelName = settings.geminiConfig.modelName
+            )
+            else -> MediaPipeLlmInferenceEngine(requireContext(), requireContext().llmModelFile().absolutePath)
                 .also { liveLlmEngine = it }
+        }
+        val llmLabel = when {
+            settings.youtubeMockMode -> "mock"
+            settings.llmBackend == LlmBackend.GEMINI -> "gemini:${settings.geminiConfig.modelName}"
+            else -> "local"
         }
         val tts = if (settings.youtubeMockMode) {
             MockTtsEngine()
@@ -249,7 +260,7 @@ class StreamingFragment : Fragment() {
             AndroidTtsEngine(requireContext()).also { liveTtsEngine = it }
         }
         val process = ProcessCommentAndRespondUseCase(
-            generateAiResponse = GenerateAiResponseUseCase(llm, if (settings.youtubeMockMode) "mock" else "local"),
+            generateAiResponse = GenerateAiResponseUseCase(llm, llmLabel),
             ttsPort = tts,
             audioSink = streamingService?.encoder ?: RecordingRtmpAudioSink(),
             stackChanPort = stackChan,

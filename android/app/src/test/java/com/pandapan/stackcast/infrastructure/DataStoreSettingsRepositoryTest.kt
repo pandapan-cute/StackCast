@@ -3,6 +3,8 @@ package com.pandapan.stackcast.infrastructure
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.pandapan.stackcast.domain.model.AppSettings
 import com.pandapan.stackcast.domain.model.BleConfig
+import com.pandapan.stackcast.domain.model.GeminiConfig
+import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.LlmModelConfig
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.RtmpConfig
@@ -82,6 +84,11 @@ class DataStoreSettingsRepositoryTest {
             llmModelConfig = LlmModelConfig(
                 modelUrl = "https://huggingface.co/example/model.task",
                 huggingFaceAccessToken = "hf_dummy_token"
+            ),
+            llmBackend = LlmBackend.GEMINI,
+            geminiConfig = GeminiConfig(
+                apiKey = "dummy-gemini-key",
+                modelName = "gemini-3.8-flash"
             )
         )
 
