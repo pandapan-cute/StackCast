@@ -2,6 +2,7 @@ package com.pandapan.stackcast.presentation.streaming
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pandapan.stackcast.application.usecase.IdleSpeechUseCase
 import com.pandapan.stackcast.application.usecase.StartStreamingUseCase
 import com.pandapan.stackcast.application.usecase.StopStreamingUseCase
 import com.pandapan.stackcast.application.usecase.ProcessCommentAndRespondUseCase
@@ -17,13 +18,19 @@ import com.pandapan.stackcast.domain.ports.RtmpStreamerPort
 import com.pandapan.stackcast.domain.ports.YouTubeChatPort
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 配信中画面 ([StreamingFragment]) の状態を保持する ViewModel。
@@ -50,6 +57,14 @@ class StreamingViewModel : ViewModel() {
     private var lastSession: StreamSession? = null
     private var reconnectAttempt: Int = 0
     private var pipelineJob: Job? = null
+    private var idleSpeechJob: Job? = null
+
+    /** コメント到着を通知するチャネル。アイドル発話タイマーのリセットに使う。最新の1件だけ保持する。 */
+    private val commentActivity = Channel<Unit>(Channel.CONFLATED)
+
+    /** 返信処理とアイドル発話の音声送出を直列化する。同時に音声・BLEを送らないため。 */
+    private val speechMutex = Mutex()
+
     private val _pipelineState = MutableStateFlow<PipelineState>(PipelineState.Idle)
 
     /** コメント処理パイプラインの状態。 */
@@ -60,10 +75,32 @@ class StreamingViewModel : ViewModel() {
     /** 最後に受信したコメント。 */
     val latestComment: StateFlow<LiveComment?> = _latestComment.asStateFlow()
 
+    private val _overlayComment = MutableStateFlow<LiveComment?>(null)
+
+    /**
+     * オーバーレイの視聴者コメント欄に表示するコメント。
+     * 視聴者コメントの到着で設定し、ｽﾀｯｸﾁｬﾝが自発的に話し始めたときは null に戻して待機表示にする。
+     */
+    val overlayComment: StateFlow<LiveComment?> = _overlayComment.asStateFlow()
+
     private val _latestResponse = MutableStateFlow<AiResponse?>(null)
 
     /** 最後に生成したAI応答。 */
     val latestResponse: StateFlow<AiResponse?> = _latestResponse.asStateFlow()
+
+    private val _spokenText = MutableStateFlow("")
+
+    /** ｽﾀｯｸﾁｬﾝが現在発話している本文。オーバーレイの返答欄に表示する。 */
+    val spokenText: StateFlow<String> = _spokenText.asStateFlow()
+
+    /**
+     * 発話開始を記録する。返信・アイドル発話の両方から呼ばれ、バックグラウンドスレッドからの呼び出しも安全。
+     *
+     * @param text 発話する本文。
+     */
+    fun onSpeechStarted(text: String) {
+        _spokenText.value = text
+    }
 
     /**
      * 配信エンジンをこの ViewModel へ接続する。
@@ -152,14 +189,18 @@ class StreamingViewModel : ViewModel() {
     /**
      * コメント取得から応答・音声・モーション送信までを開始する。
      *
+     * [idleSpeech] が指定されている場合は、コメントが一定時間来ない間に配信者として一言話すループも並行して動かす。
+     *
      * @param chat コメント取得ポート。
      * @param processCommentAndRespond コメント処理ユースケース。
      * @param persona 応答に適用するペルソナ。
+     * @param idleSpeech コメントがない時間の発話ユースケース。null の場合は発話しない。
      */
     fun startCommentPipeline(
         chat: YouTubeChatPort,
         processCommentAndRespond: ProcessCommentAndRespondUseCase,
-        persona: PersonaPrompt
+        persona: PersonaPrompt,
+        idleSpeech: IdleSpeechUseCase? = null
     ) {
         if (pipelineJob?.isActive == true) return
         _pipelineState.value = PipelineState.Listening
@@ -167,6 +208,8 @@ class StreamingViewModel : ViewModel() {
             val history = ArrayDeque<ConversationTurn>()
             try {
                 chat.comments()
+                    // 届いたコメントは、古さに関係なくアイドル発話タイマーをリセットする。
+                    .onEach { commentActivity.trySend(Unit) }
                     // 配信の文脈から外れた古いコメントには返信しないよう、一定時間より古いものを除外する。
                     .filter { comment -> isFreshComment(comment) }
                     // 処理中に届いた待ちコメントは捨て、常に最新の1件だけを処理する。
@@ -174,8 +217,11 @@ class StreamingViewModel : ViewModel() {
                     .conflate()
                     .collect { comment ->
                     _latestComment.value = comment
+                    _overlayComment.value = comment
                     _pipelineState.value = PipelineState.Processing(comment)
-                    processCommentAndRespond(comment, persona, history.toList())
+                    speechMutex.withLock {
+                        processCommentAndRespond(comment, persona, history.toList())
+                    }
                         .onSuccess { result ->
                             _latestResponse.value = result.response
                             history.addLast(ConversationTurn(comment, result.response.responseText))
@@ -202,12 +248,42 @@ class StreamingViewModel : ViewModel() {
                 }
             }
         }
+        if (idleSpeech != null) startIdleSpeechLoop(idleSpeech, persona)
+    }
+
+    /**
+     * コメントが [IDLE_SPEECH_INTERVAL_MILLIS] の間来なければ、一言話すループを開始する。
+     *
+     * コメントが届くたびに待機時間はリセットされる。発話中にコメントが届いても、
+     * 次の周回で処理されるため取りこぼさない。
+     *
+     * @param idleSpeech アイドル発話ユースケース。
+     * @param persona 発話に適用するペルソナ (今日のテーマを含む)。
+     */
+    private fun startIdleSpeechLoop(idleSpeech: IdleSpeechUseCase, persona: PersonaPrompt) {
+        idleSpeechJob?.cancel()
+        idleSpeechJob = viewModelScope.launch {
+            while (isActive) {
+                // タイムアウト前にコメントが届いたら待機をやり直す。
+                val receivedComment = withTimeoutOrNull(IDLE_SPEECH_INTERVAL_MILLIS) {
+                    commentActivity.receive()
+                } != null
+                if (receivedComment) continue
+                speechMutex.withLock {
+                    // 自発発話中は前のコメントを消し、オーバーレイを待機表示に戻す。
+                    _overlayComment.value = null
+                    idleSpeech(persona)
+                }
+            }
+        }
     }
 
     /** コメント監視と処理を停止する。 */
     fun stopCommentPipeline() {
         pipelineJob?.cancel()
         pipelineJob = null
+        idleSpeechJob?.cancel()
+        idleSpeechJob = null
         _pipelineState.value = PipelineState.Idle
     }
 
@@ -266,6 +342,7 @@ class StreamingViewModel : ViewModel() {
         eventsJob?.cancel()
         reconnectJob?.cancel()
         pipelineJob?.cancel()
+        idleSpeechJob?.cancel()
     }
 
     private companion object {
@@ -278,6 +355,9 @@ class StreamingViewModel : ViewModel() {
 
         /** 返信対象とみなすコメントの最大経過時間 (ms)。これより古いコメントは処理しない。 */
         const val MAX_COMMENT_AGE_MILLIS = 30_000L
+
+        /** コメントが来ないままこの時間 (ms) が経過したら、配信者として一言話す。 */
+        const val IDLE_SPEECH_INTERVAL_MILLIS = 180_000L
     }
 
     /**

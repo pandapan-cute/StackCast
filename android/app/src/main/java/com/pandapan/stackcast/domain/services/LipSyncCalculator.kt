@@ -58,7 +58,7 @@ class LipSyncCalculator(
         val rawEnvelope = computeRmsEnvelope(pcm.samples, samplesPerWindow)
         val smoothedEnvelope = applyMovingAverage(rawEnvelope, smoothingWindowSize)
 
-        return smoothedEnvelope.mapIndexed { index, rms ->
+        val frames = smoothedEnvelope.mapIndexed { index, rms ->
             val lipOpening = mapRmsToLipOpening(rms)
             val servoAngle = ServoAngle.fromLipOpening(lipOpening, servoAngleRangeDegrees)
             LipSyncMotion(
@@ -67,6 +67,15 @@ class LipSyncCalculator(
                 servoAngle = servoAngle
             )
         }
+
+        // 音声が末尾まで音量を保っていると最後のフレームが開いたままになり、
+        // 再生後もスタックちゃんの口が閉じないため、終端に閉じたフレームを必ず追加する。
+        val closingFrame = LipSyncMotion(
+            timestampMs = startTimestampMs + smoothedEnvelope.size.toLong() * windowMillis,
+            lipOpening = LipOpening.CLOSED,
+            servoAngle = ServoAngle.fromLipOpening(LipOpening.CLOSED, servoAngleRangeDegrees)
+        )
+        return frames + closingFrame
     }
 
     /** サンプル列を [samplesPerWindow] ごとの窓に区切り、各窓のRMS (正規化振幅) を算出する。 */

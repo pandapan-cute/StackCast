@@ -10,18 +10,30 @@
     <string name="settings_title">設定</string>
     <string name="settings_back">戻る</string>
     <string name="settings_save">保存</string>
-    <string name="settings_section_rtmp">配信設定</string>
+    <string name="settings_section_rtmp">接続先・画質</string>
+    <string name="settings_section_stream_profiles">配信プロファイル</string>
+    <string name="settings_section_common">共通設定</string>
+    <string name="settings_btn_add_profile">プロファイルを追加</string>
+    <string name="settings_btn_delete_profile">選択中のプロファイルを削除</string>
+    <string name="settings_hint_profile_name">プロファイル名</string>
+    <string name="settings_label_stream_platform">配信先</string>
+    <string name="settings_label_video_orientation">映像形式</string>
+    <string name="settings_orientation_landscape">横 16:9</string>
+    <string name="settings_orientation_portrait">縦 9:16</string>
+    <string name="settings_profile_layout_help">字幕などのレイアウトは横・縦ごとにアプリ側で固定されます。TikTokはRTMP配信が利用できるアカウントで、配信URLとキーを入力してください。</string>
+    <string name="settings_profile_delete_last">最後のプロファイルは削除できません。</string>
     <string name="settings_section_ai">AI設定 (ペルソナ)</string>
     <string name="settings_section_ble">BLE設定 (ｽﾀｯｸﾁｬﾝ)</string>
     <string name="settings_hint_rtmp_url">RTMP URL</string>
     <string name="settings_hint_stream_key">ストリームキー</string>
-    <string name="settings_hint_resolution">解像度 (例: 1920x1080)</string>
+    <string name="settings_hint_resolution">解像度（映像形式に合わせて自動設定）</string>
     <string name="settings_hint_frame_rate">フレームレート (fps)</string>
     <string name="settings_hint_bitrate">ビットレート (kbps)</string>
     <string name="settings_hint_system_prompt">システムプロンプト</string>
     <string name="settings_hint_character_setting">キャラクター設定</string>
     <string name="settings_hint_ending_rule">語尾ルール</string>
     <string name="settings_hint_ng_words">NGワード (カンマ区切り)</string>
+    <string name="settings_hint_daily_theme">今日のテーマ (コメントがない時の発話に使用)</string>
     <string name="settings_hint_ble_address">ｽﾀｯｸﾁｬﾝ BLE アドレス</string>
     <string name="settings_hint_ble_name">ｽﾀｯｸﾁｬﾝ デバイス名</string>
     <string name="settings_switch_ble_auto_reconnect">切断時に自動再接続する</string>
@@ -55,6 +67,11 @@
     <string name="settings_download_status_failed">ダウンロード失敗: %1$s</string>
 
     <!-- 音声結合テストセクション -->
+    <string-array name="settings_stream_platform_entries">
+        <item>YouTube Live</item>
+        <item>TikTok Live (RTMP)</item>
+    </string-array>
+
     <string name="settings_section_audio_test">音声結合テスト (TTS + BGM)</string>
     <string name="settings_switch_speaker_test">外部スピーカーで確認</string>
     <string name="settings_btn_test_audio">テスト用音声を再生</string>

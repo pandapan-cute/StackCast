@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
@@ -22,14 +23,18 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import com.pandapan.stackcast.R
 import com.pandapan.stackcast.databinding.FragmentStreamingBinding
+import com.pandapan.stackcast.domain.model.LiveComment
 import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.StreamSession
+import com.pandapan.stackcast.domain.model.VideoOrientation
 import com.pandapan.stackcast.domain.model.StreamingState
 import com.pandapan.stackcast.domain.model.PipelineState
 import com.pandapan.stackcast.domain.ports.LlmInferencePort
 import com.pandapan.stackcast.domain.ports.StackChanPort
 import com.pandapan.stackcast.application.usecase.GenerateAiResponseUseCase
+import com.pandapan.stackcast.application.usecase.IdleSpeechUseCase
 import com.pandapan.stackcast.application.usecase.ProcessCommentAndRespondUseCase
+import com.pandapan.stackcast.application.usecase.SpeakAiResponseUseCase
 import com.pandapan.stackcast.infrastructure.DataStoreSettingsRepository
 import com.pandapan.stackcast.infrastructure.ble.FakeStackChanAdapter
 import com.pandapan.stackcast.infrastructure.llm.GeminiLlmInferenceEngine
@@ -50,8 +55,8 @@ import kotlinx.coroutines.launch
 /**
  * 配信中画面。
  *
- * カメラプレビュー ([com.pedro.library.view.OpenGlView]) の表示、配信状態のオーバーレイ表示、
- * および [StreamingForegroundService] とのバインドを担当する。
+ * カメラプレビュー ([com.pedro.library.view.OpenGlView]) の表示、選択中プロファイルに応じた固定映像レイアウト、
+ * 配信状態のオーバーレイ表示、および [StreamingForegroundService] とのバインドを担当する。
  * カメラ・マイクの権限が許可されている場合、画面表示と同時にプレビューだけを開始し、
  * 「配信開始」ボタンでRTMP配信を開始する。「配信終了」ボタン押下、または画面破棄時にサービスとの結びつきを解除する
  * （配信自体はフォアグラウンドサービスにより継続される）。
@@ -206,15 +211,43 @@ class StreamingFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             val repository = DataStoreSettingsRepository(requireContext().applicationContext.settingsDataStore)
             val settings = repository.observeSettings().first()
-            if (settings.rtmpConfig.isValid()) {
-                pendingSession = StreamSession.fromRtmpConfig(settings.rtmpConfig)
+            val profileConfig = settings.activeStreamProfile.rtmpConfig
+            if (profileConfig.isValid()) {
+                pendingSession = StreamSession.fromRtmpConfig(profileConfig)
                 pendingSettings = settings
+                applyStreamOrientation(settings.activeStreamProfile.orientation)
             } else {
                 Toast.makeText(
                     requireContext(),
                     getString(R.string.streaming_status_error, "配信設定が未入力です。設定画面を確認してください。"),
                     Toast.LENGTH_LONG
                 ).show()
+            }
+        }
+    }
+
+    /** 選択中プロファイルに合わせてプレビュー比率と字幕領域を固定レイアウトへ切り替える。 */
+    private fun applyStreamOrientation(orientation: VideoOrientation) {
+        val previewParams = binding.cameraPreviewView.layoutParams as ConstraintLayout.LayoutParams
+        previewParams.dimensionRatio = if (orientation == VideoOrientation.PORTRAIT) {
+            PORTRAIT_PREVIEW_RATIO
+        } else {
+            LANDSCAPE_PREVIEW_RATIO
+        }
+        binding.cameraPreviewView.layoutParams = previewParams
+
+        val overlayParams = binding.layoutCommentOverlay.layoutParams as ConstraintLayout.LayoutParams
+        overlayParams.matchConstraintPercentHeight = if (orientation == VideoOrientation.PORTRAIT) {
+            PORTRAIT_OVERLAY_HEIGHT_PERCENT
+        } else {
+            LANDSCAPE_OVERLAY_HEIGHT_PERCENT
+        }
+        binding.layoutCommentOverlay.layoutParams = overlayParams
+        val preview = binding.cameraPreviewView
+        val overlay = binding.layoutCommentOverlay
+        preview.post {
+            if (_binding?.layoutCommentOverlay === overlay) {
+                streamingService?.encoder?.attachSubtitleView(overlay)
             }
         }
     }
@@ -259,15 +292,30 @@ class StreamingFragment : Fragment() {
         } else {
             AndroidTtsEngine(requireContext()).also { liveTtsEngine = it }
         }
+        val logger = AndroidPipelineLogger()
+        val audioSink = streamingService?.encoder ?: RecordingRtmpAudioSink()
+        val speak = SpeakAiResponseUseCase(
+            ttsPort = tts,
+            audioSink = audioSink,
+            stackChanPort = stackChan,
+            logger = logger,
+            onSpeechStart = viewModel::onSpeechStarted
+        )
         val process = ProcessCommentAndRespondUseCase(
             generateAiResponse = GenerateAiResponseUseCase(llm, llmLabel),
             ttsPort = tts,
-            audioSink = streamingService?.encoder ?: RecordingRtmpAudioSink(),
+            audioSink = audioSink,
             stackChanPort = stackChan,
-            logger = AndroidPipelineLogger()
+            logger = logger,
+            speakAiResponse = speak
+        )
+        val idleSpeech = IdleSpeechUseCase(
+            llmInferencePort = llm,
+            speakAiResponse = speak,
+            logger = logger
         )
         Log.i(TAG, "コメントパイプラインの依存関係を準備完了: chat=${chat.javaClass.simpleName}, llm=${llm.javaClass.simpleName}, tts=${tts.javaClass.simpleName}")
-        viewModel.startCommentPipeline(chat, process, settings.personaPrompt)
+        viewModel.startCommentPipeline(chat, process, settings.personaPrompt, idleSpeech)
     }
 
     /** [StreamingViewModel.state] を監視し、画面下部のステータス表示へ反映する。 */
@@ -296,6 +344,19 @@ class StreamingFragment : Fragment() {
                 viewModel.pipelineState.collect { state ->
                     renderPipelineState(state)
                 }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.spokenText.collect { text ->
+                    _binding?.tvReplyText?.text = text
+                    _binding?.layoutCommentOverlay?.postInvalidate()
+                }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.overlayComment.collect { comment -> renderViewerComment(comment) }
             }
         }
     }
@@ -328,51 +389,35 @@ class StreamingFragment : Fragment() {
      *
      * @param state 現在のコメント処理パイプライン状態。
      */
+    /**
+     * オーバーレイの視聴者コメント欄を更新する。コメントがなければ待機表示にする。
+     *
+     * @param comment 表示するコメント。null の場合は待機表示。
+     */
+    private fun renderViewerComment(comment: LiveComment?) {
+        val currentBinding = _binding ?: return
+        if (comment == null) {
+            currentBinding.tvCommentAuthor.text = ""
+            currentBinding.tvCommentText.setText(R.string.streaming_overlay_listening)
+        } else {
+            currentBinding.tvCommentAuthor.text = "@${comment.author}: "
+            currentBinding.tvCommentText.text = comment.text
+        }
+        currentBinding.layoutCommentOverlay.postInvalidate()
+    }
+
     private fun renderSubtitleOverlay(state: PipelineState) {
         val currentBinding = _binding ?: return
         when (state) {
-            PipelineState.Idle -> {
-                currentBinding.tvCommentAuthor.text = ""
-                currentBinding.tvCommentText.setText(R.string.streaming_overlay_listening)
-                currentBinding.tvReplyStatus.visibility = View.GONE
-                currentBinding.tvReplyText.text = ""
-            }
             is PipelineState.Processing -> {
-                currentBinding.tvCommentAuthor.text = "@${state.comment.author}: "
-                currentBinding.tvCommentText.text = state.comment.text
                 currentBinding.tvReplyStatus.visibility = View.VISIBLE
                 currentBinding.tvReplyStatus.setText(R.string.streaming_overlay_thinking)
-                currentBinding.tvReplyText.text = ""
-            }
-            is PipelineState.Completed -> {
-                currentBinding.tvCommentAuthor.text = "@${state.comment.author}: "
-                currentBinding.tvCommentText.text = state.comment.text
-                currentBinding.tvReplyStatus.visibility = View.GONE
-                currentBinding.tvReplyText.text = state.response.responseText
             }
             is PipelineState.Error -> {
-                val comment = state.comment ?: viewModel.latestComment.value
-                if (comment != null) {
-                    currentBinding.tvCommentAuthor.text = "@${comment.author}: "
-                    currentBinding.tvCommentText.text = comment.text
-                }
                 currentBinding.tvReplyStatus.visibility = View.VISIBLE
                 currentBinding.tvReplyStatus.text = "⚠️ ${state.stage}失敗"
             }
-            PipelineState.Listening -> {
-                val latestComment = viewModel.latestComment.value
-                val latestResponse = viewModel.latestResponse.value
-                currentBinding.tvReplyStatus.visibility = View.GONE
-                if (latestComment != null) {
-                    currentBinding.tvCommentAuthor.text = "@${latestComment.author}: "
-                    currentBinding.tvCommentText.text = latestComment.text
-                    currentBinding.tvReplyText.text = latestResponse?.responseText.orEmpty()
-                } else {
-                    currentBinding.tvCommentAuthor.text = ""
-                    currentBinding.tvCommentText.setText(R.string.streaming_overlay_listening)
-                    currentBinding.tvReplyText.text = ""
-                }
-            }
+            else -> currentBinding.tvReplyStatus.visibility = View.GONE
         }
         currentBinding.layoutCommentOverlay.postInvalidate()
     }
@@ -389,5 +434,9 @@ class StreamingFragment : Fragment() {
 
     private companion object {
         const val TAG = "StreamingFragment"
+        const val LANDSCAPE_PREVIEW_RATIO = "16:9"
+        const val PORTRAIT_PREVIEW_RATIO = "9:16"
+        const val LANDSCAPE_OVERLAY_HEIGHT_PERCENT = 0.36f
+        const val PORTRAIT_OVERLAY_HEIGHT_PERCENT = 0.22f
     }
 }

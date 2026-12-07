@@ -14,6 +14,7 @@ import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.LlmModelConfig
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.RtmpConfig
+import com.pandapan.stackcast.domain.model.StreamProfile
 import com.pandapan.stackcast.domain.ports.SettingsRepositoryPort
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -23,7 +24,7 @@ import kotlinx.coroutines.flow.map
 /**
  * Jetpack DataStore (Preferences) を用いた [SettingsRepositoryPort] の実装。
  *
- * 配信 / AI(ペルソナ) / BLE の各設定値をキーごとに Preferences ファイルへ書き込み・読み出しする。
+ * 配信プロファイルと、AI(ペルソナ) / BLE などの共通設定をPreferencesへ書き込み・読み出しする。
  * ドメイン層は本クラスの詳細を知らず、[SettingsRepositoryPort] インターフェース越しにのみ利用する。
  *
  * @property dataStore 設定値を保存する Preferences DataStore。
@@ -49,17 +50,21 @@ class DataStoreSettingsRepository(
     }
 
     override suspend fun saveSettings(settings: AppSettings) {
+        val activeRtmpConfig = settings.activeStreamProfile.rtmpConfig
         dataStore.edit { preferences ->
-            preferences[KEY_RTMP_URL] = settings.rtmpConfig.rtmpUrl
-            preferences[KEY_STREAM_KEY] = settings.rtmpConfig.streamKey
-            preferences[KEY_RESOLUTION] = settings.rtmpConfig.resolution
-            preferences[KEY_FRAME_RATE] = settings.rtmpConfig.frameRate
-            preferences[KEY_BITRATE_KBPS] = settings.rtmpConfig.bitrateKbps
+            preferences[KEY_RTMP_URL] = activeRtmpConfig.rtmpUrl
+            preferences[KEY_STREAM_KEY] = activeRtmpConfig.streamKey
+            preferences[KEY_RESOLUTION] = activeRtmpConfig.resolution
+            preferences[KEY_FRAME_RATE] = activeRtmpConfig.frameRate
+            preferences[KEY_BITRATE_KBPS] = activeRtmpConfig.bitrateKbps
+            preferences[KEY_STREAM_PROFILES] = StreamProfilePreferencesCodec.encode(settings.streamProfiles)
+            preferences[KEY_ACTIVE_STREAM_PROFILE_ID] = settings.activeStreamProfileId
 
             preferences[KEY_SYSTEM_PROMPT] = settings.personaPrompt.systemPrompt
             preferences[KEY_CHARACTER_SETTING] = settings.personaPrompt.characterSetting
             preferences[KEY_ENDING_RULE] = settings.personaPrompt.endingRule
             preferences[KEY_NG_WORDS] = settings.personaPrompt.ngWords.joinToString(NG_WORDS_DELIMITER)
+            preferences[KEY_DAILY_THEME] = settings.personaPrompt.dailyTheme
 
             preferences[KEY_BLE_DEVICE_ADDRESS] = settings.bleConfig.deviceAddress
             preferences[KEY_BLE_DEVICE_NAME] = settings.bleConfig.deviceName
@@ -96,7 +101,8 @@ class DataStoreSettingsRepository(
                 emptyList()
             } else {
                 ngWordsRaw.split(NG_WORDS_DELIMITER).map { it.trim() }.filter { it.isNotEmpty() }
-            }
+            },
+            dailyTheme = this[KEY_DAILY_THEME] ?: ""
         )
 
         val bleConfig = BleConfig(
@@ -126,7 +132,9 @@ class DataStoreSettingsRepository(
                 modelName = this[KEY_GEMINI_MODEL_NAME]
                     ?.takeIf { it.isNotBlank() }
                     ?: GeminiConfig.DEFAULT_MODEL_NAME
-            )
+            ),
+            streamProfiles = StreamProfilePreferencesCodec.decode(this[KEY_STREAM_PROFILES].orEmpty()),
+            activeStreamProfileId = this[KEY_ACTIVE_STREAM_PROFILE_ID] ?: StreamProfile.DEFAULT_PROFILE_ID
         )
     }
 
@@ -139,11 +147,14 @@ class DataStoreSettingsRepository(
         val KEY_RESOLUTION = stringPreferencesKey("resolution")
         val KEY_FRAME_RATE = intPreferencesKey("frame_rate")
         val KEY_BITRATE_KBPS = intPreferencesKey("bitrate_kbps")
+        val KEY_STREAM_PROFILES = stringPreferencesKey("stream_profiles")
+        val KEY_ACTIVE_STREAM_PROFILE_ID = stringPreferencesKey("active_stream_profile_id")
 
         val KEY_SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
         val KEY_CHARACTER_SETTING = stringPreferencesKey("character_setting")
         val KEY_ENDING_RULE = stringPreferencesKey("ending_rule")
         val KEY_NG_WORDS = stringPreferencesKey("ng_words")
+        val KEY_DAILY_THEME = stringPreferencesKey("daily_theme")
 
         val KEY_BLE_DEVICE_ADDRESS = stringPreferencesKey("ble_device_address")
         val KEY_BLE_DEVICE_NAME = stringPreferencesKey("ble_device_name")

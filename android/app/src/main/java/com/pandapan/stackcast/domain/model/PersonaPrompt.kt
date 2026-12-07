@@ -11,10 +11,12 @@ package com.pandapan.stackcast.domain.model
  * @property characterSetting キャラクターの性格・口調・背景設定。
  * @property endingRule 語尾など話し方のルール (例: 「〜ですぱん」)。
  * @property ngWords 応答に含めてはいけない禁止ワードの一覧。
+ * @property dailyTheme 今日の配信テーマ。コメントがない時間の発話に使われる。空なら使わない。
  */
 data class PersonaPrompt(
     val systemPrompt: String = "",
     val characterSetting: String = "",
     val endingRule: String = "",
-    val ngWords: List<String> = emptyList()
+    val ngWords: List<String> = emptyList(),
+    val dailyTheme: String = ""
 )

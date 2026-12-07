@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +20,9 @@ import androidx.navigation.fragment.findNavController
 import com.pandapan.stackcast.R
 import com.pandapan.stackcast.databinding.FragmentSettingsBinding
 import com.pandapan.stackcast.domain.model.AppSettings
+import com.pandapan.stackcast.domain.model.StreamProfile
+import com.pandapan.stackcast.domain.model.StreamPlatform
+import com.pandapan.stackcast.domain.model.VideoOrientation
 import com.pandapan.stackcast.domain.model.AvatarExpression
 import com.pandapan.stackcast.domain.model.BleConfig
 import com.pandapan.stackcast.domain.model.GeminiConfig
@@ -34,12 +39,13 @@ import com.pandapan.stackcast.application.usecase.SendExpressionUseCase
 import com.pandapan.stackcast.application.usecase.SendLipSyncUseCase
 import com.google.android.material.textfield.TextInputEditText
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.launch
 
 /**
  * 設定画面。
  *
- * 配信 (RTMP)、AI (ペルソナ)、BLE (ｽﾀｯｸﾁｬﾝ接続) の設定をまとめて管理する。
+ * 配信プロファイルと、AI・BLEなどの共通設定を管理する。
  * [SettingsViewModel] が保持する [AppSettings] を DataStore と双方向に同期し、
  * 入力値はアプリ再起動後も保持される。
  */
@@ -60,6 +66,9 @@ class SettingsFragment : Fragment() {
 
     /** テスト送信ボタンを押すたびに切り替える表情のインデックス。 */
     private var testExpressionIndex = 0
+    private var currentSettings = AppSettings()
+    private var selectedProfileId = StreamProfile.DEFAULT_PROFILE_ID
+    private var isBindingForm = false
 
     private val blePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -153,13 +162,70 @@ class SettingsFragment : Fragment() {
 
     /** 保存ボタン・戻るボタン・システムバックの各操作を設定する。 */
     private fun setupButtons() {
+        binding.spinnerStreamProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (isBindingForm) return
+                val nextProfile = currentSettings.profilesForUse.getOrNull(position) ?: return
+                if (nextProfile.id == selectedProfileId) return
+                val editedSettings = collectFormFields()
+                currentSettings = editedSettings.copy(
+                    rtmpConfig = nextProfile.rtmpConfig,
+                    activeStreamProfileId = nextProfile.id
+                )
+                bindFormFields(currentSettings)
+            }
+        }
+        binding.radioOrientation.setOnCheckedChangeListener { _, checkedId ->
+            if (!isBindingForm) {
+                val resolution = when (checkedId) {
+                    R.id.radio_orientation_portrait -> VideoOrientation.PORTRAIT.resolution
+                    else -> VideoOrientation.LANDSCAPE.resolution
+                }
+                binding.etResolution.setTextIfChanged(resolution)
+            }
+        }
+        binding.btnAddProfile.setOnClickListener {
+            val editedSettings = collectFormFields()
+            val newProfile = StreamProfile(
+                id = UUID.randomUUID().toString(),
+                name = "配信プロファイル ${editedSettings.profilesForUse.size + 1}",
+                platform = StreamPlatform.YOUTUBE,
+                orientation = VideoOrientation.LANDSCAPE,
+                rtmpConfig = RtmpConfig(resolution = VideoOrientation.LANDSCAPE.resolution)
+            )
+            currentSettings = editedSettings.copy(
+                rtmpConfig = newProfile.rtmpConfig,
+                streamProfiles = editedSettings.profilesForUse + newProfile,
+                activeStreamProfileId = newProfile.id
+            )
+            bindFormFields(currentSettings)
+        }
+        binding.btnDeleteProfile.setOnClickListener {
+            val editedSettings = collectFormFields()
+            val remaining = editedSettings.profilesForUse.filterNot { it.id == selectedProfileId }
+            if (remaining.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.settings_profile_delete_last, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val nextProfile = remaining.first()
+            currentSettings = editedSettings.copy(
+                rtmpConfig = nextProfile.rtmpConfig,
+                streamProfiles = remaining,
+                activeStreamProfileId = nextProfile.id
+            )
+            bindFormFields(currentSettings)
+        }
+
         binding.btnTestAudio.setOnClickListener {
             val playToSpeaker = binding.switchSpeakerTest.isChecked
             viewModel.testAudioMix(playToSpeaker = playToSpeaker)
         }
 
         binding.btnSave.setOnClickListener {
-            viewModel.saveSettings(collectFormFields())
+            currentSettings = collectFormFields()
+            viewModel.saveSettings(currentSettings)
             Toast.makeText(
                 requireContext(),
                 getString(R.string.settings_save_success),
@@ -339,17 +405,43 @@ class SettingsFragment : Fragment() {
 
     /** [AppSettings] の値を各フォーム入力欄へ反映する。 */
     private fun bindFormFields(settings: AppSettings) {
+        currentSettings = settings
+        val profiles = settings.profilesForUse
+        val activeProfile = settings.activeStreamProfile
+        selectedProfileId = activeProfile.id
+        isBindingForm = true
         with(binding) {
-            etRtmpUrl.setTextIfChanged(settings.rtmpConfig.rtmpUrl)
-            etStreamKey.setTextIfChanged(settings.rtmpConfig.streamKey)
-            etResolution.setTextIfChanged(settings.rtmpConfig.resolution)
-            etFrameRate.setTextIfChanged(settings.rtmpConfig.frameRate.toString())
-            etBitrate.setTextIfChanged(settings.rtmpConfig.bitrateKbps.toString())
+            spinnerStreamProfile.adapter = ArrayAdapter(
+                requireContext(),
+                android.R.layout.simple_spinner_item,
+                profiles.map { it.name }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            spinnerStreamProfile.setSelection(profiles.indexOfFirst { it.id == activeProfile.id }.coerceAtLeast(0))
+            spinnerStreamPlatform.adapter = ArrayAdapter.createFromResource(
+                requireContext(),
+                R.array.settings_stream_platform_entries,
+                android.R.layout.simple_spinner_item
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            spinnerStreamPlatform.setSelection(if (activeProfile.platform == StreamPlatform.TIKTOK) 1 else 0)
+            etProfileName.setTextIfChanged(activeProfile.name)
+            radioOrientation.check(
+                if (activeProfile.orientation == VideoOrientation.PORTRAIT) {
+                    R.id.radio_orientation_portrait
+                } else {
+                    R.id.radio_orientation_landscape
+                }
+            )
+            etRtmpUrl.setTextIfChanged(activeProfile.rtmpConfig.rtmpUrl)
+            etStreamKey.setTextIfChanged(activeProfile.rtmpConfig.streamKey)
+            etResolution.setTextIfChanged(activeProfile.orientation.resolution)
+            etFrameRate.setTextIfChanged(activeProfile.rtmpConfig.frameRate.toString())
+            etBitrate.setTextIfChanged(activeProfile.rtmpConfig.bitrateKbps.toString())
 
             etSystemPrompt.setTextIfChanged(settings.personaPrompt.systemPrompt)
             etCharacterSetting.setTextIfChanged(settings.personaPrompt.characterSetting)
             etEndingRule.setTextIfChanged(settings.personaPrompt.endingRule)
             etNgWords.setTextIfChanged(settings.personaPrompt.ngWords.joinToString(", "))
+            etDailyTheme.setTextIfChanged(settings.personaPrompt.dailyTheme)
 
             etBleDeviceAddress.setTextIfChanged(settings.bleConfig.deviceAddress)
             etBleDeviceName.setTextIfChanged(settings.bleConfig.deviceName)
@@ -365,6 +457,7 @@ class SettingsFragment : Fragment() {
             etGeminiApiKey.setTextIfChanged(settings.geminiConfig.apiKey)
             etGeminiModelName.setTextIfChanged(settings.geminiConfig.modelName)
         }
+        isBindingForm = false
     }
 
     /**
@@ -378,16 +471,32 @@ class SettingsFragment : Fragment() {
 
     /** 現在のフォーム入力値から [AppSettings] を組み立てる。 */
     private fun collectFormFields(): AppSettings {
+        val profiles = currentSettings.profilesForUse
+        val activeProfile = profiles.firstOrNull { it.id == selectedProfileId } ?: currentSettings.activeStreamProfile
+        val orientation = when (binding.radioOrientation.checkedRadioButtonId) {
+            R.id.radio_orientation_portrait -> VideoOrientation.PORTRAIT
+            else -> VideoOrientation.LANDSCAPE
+        }
         val rtmpConfig = RtmpConfig(
-            rtmpUrl = binding.etRtmpUrl.text?.toString().orEmpty(),
-            streamKey = binding.etStreamKey.text?.toString().orEmpty(),
-            resolution = binding.etResolution.text?.toString()
-                .takeUnless { it.isNullOrBlank() } ?: RtmpConfig.DEFAULT_RESOLUTION,
-            frameRate = binding.etFrameRate.text?.toString()?.toIntOrNull()
-                ?: RtmpConfig.DEFAULT_FRAME_RATE,
-            bitrateKbps = binding.etBitrate.text?.toString()?.toIntOrNull()
-                ?: RtmpConfig.DEFAULT_BITRATE_KBPS
+            rtmpUrl = binding.etRtmpUrl.text?.toString().orEmpty().trim(),
+            streamKey = binding.etStreamKey.text?.toString().orEmpty().trim(),
+            resolution = orientation.resolution,
+            frameRate = binding.etFrameRate.text?.toString()?.toIntOrNull() ?: activeProfile.rtmpConfig.frameRate,
+            bitrateKbps = binding.etBitrate.text?.toString()?.toIntOrNull() ?: activeProfile.rtmpConfig.bitrateKbps
         )
+        val updatedProfile = activeProfile.copy(
+            name = binding.etProfileName.text?.toString().orEmpty().trim().ifBlank { activeProfile.name },
+            platform = when (binding.spinnerStreamPlatform.selectedItemPosition) {
+                0 -> StreamPlatform.YOUTUBE
+                1 -> StreamPlatform.TIKTOK
+                else -> error("配信先が選択されていません。")
+            },
+            orientation = orientation,
+            rtmpConfig = rtmpConfig
+        )
+        val updatedProfiles = profiles.map { profile ->
+            if (profile.id == updatedProfile.id) updatedProfile else profile
+        }
 
         val ngWords = binding.etNgWords.text?.toString().orEmpty()
             .split(",")
@@ -398,7 +507,8 @@ class SettingsFragment : Fragment() {
             systemPrompt = binding.etSystemPrompt.text?.toString().orEmpty(),
             characterSetting = binding.etCharacterSetting.text?.toString().orEmpty(),
             endingRule = binding.etEndingRule.text?.toString().orEmpty(),
-            ngWords = ngWords
+            ngWords = ngWords,
+            dailyTheme = binding.etDailyTheme.text?.toString().orEmpty().trim()
         )
 
         val bleConfig = BleConfig(
@@ -407,8 +517,10 @@ class SettingsFragment : Fragment() {
             autoReconnect = binding.switchBleAutoReconnect.isChecked
         )
 
-        return AppSettings(
+        return currentSettings.copy(
             rtmpConfig = rtmpConfig,
+            streamProfiles = updatedProfiles,
+            activeStreamProfileId = updatedProfile.id,
             personaPrompt = personaPrompt,
             bleConfig = bleConfig,
             llmModelConfig = collectLlmModelConfig(),

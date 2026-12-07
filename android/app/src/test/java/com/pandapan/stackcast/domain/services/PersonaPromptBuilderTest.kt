@@ -188,4 +188,13 @@ class PersonaPromptBuilderTest {
 
         assertEquals("私、今日の話をするのだ。", result)
     }
+
+    @Test
+    fun `アイドル用プロンプトは今日のテーマを含みコメント欄を含まない`() {
+        val prompt = builder.buildIdlePrompt(persona.copy(dailyTheme = "春の散歩"))
+
+        assertTrue(prompt.contains("春の散歩"))
+        assertTrue(prompt.contains("コメントが来ていない"))
+        assertFalse(prompt.contains("最新コメント"))
+    }
 }

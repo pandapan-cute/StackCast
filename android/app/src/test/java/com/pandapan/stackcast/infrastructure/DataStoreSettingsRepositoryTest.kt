@@ -8,6 +8,9 @@ import com.pandapan.stackcast.domain.model.LlmBackend
 import com.pandapan.stackcast.domain.model.LlmModelConfig
 import com.pandapan.stackcast.domain.model.PersonaPrompt
 import com.pandapan.stackcast.domain.model.RtmpConfig
+import com.pandapan.stackcast.domain.model.StreamProfile
+import com.pandapan.stackcast.domain.model.StreamPlatform
+import com.pandapan.stackcast.domain.model.VideoOrientation
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -60,6 +63,48 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun `複数の配信プロファイルと選択中プロファイルが保存復元される`() = runTest {
+        val repository = createRepository()
+        val landscape = StreamProfile(
+            id = "youtube-landscape",
+            name = "YouTube, 横配信",
+            platform = StreamPlatform.YOUTUBE,
+            orientation = VideoOrientation.LANDSCAPE,
+            rtmpConfig = RtmpConfig(
+                rtmpUrl = "rtmp://youtube.example/live",
+                streamKey = "landscape-key",
+                resolution = VideoOrientation.LANDSCAPE.resolution,
+                frameRate = 30,
+                bitrateKbps = 4500
+            )
+        )
+        val portrait = StreamProfile(
+            id = "tiktok-portrait",
+            name = "TikTok 縦配信",
+            platform = StreamPlatform.TIKTOK,
+            orientation = VideoOrientation.PORTRAIT,
+            rtmpConfig = RtmpConfig(
+                rtmpUrl = "rtmp://tiktok.example/live",
+                streamKey = "portrait-key",
+                resolution = VideoOrientation.PORTRAIT.resolution,
+                frameRate = 30,
+                bitrateKbps = 6000
+            )
+        )
+        val expected = AppSettings(
+            rtmpConfig = portrait.rtmpConfig,
+            streamProfiles = listOf(landscape, portrait),
+            activeStreamProfileId = portrait.id
+        )
+
+        repository.saveSettings(expected)
+
+        val actual = repository.observeSettings().first()
+        assertEquals(expected, actual)
+        assertEquals(portrait, actual.activeStreamProfile)
+    }
+
+    @Test
     fun `保存した設定値が読み込み時に復元される`() = runTest {
         val repository = createRepository()
         val expected = AppSettings(
@@ -74,7 +119,8 @@ class DataStoreSettingsRepositoryTest {
                 systemPrompt = "あなたは元気なAIキャラクターです。",
                 characterSetting = "明るく前向きな性格。",
                 endingRule = "〜ですぱん",
-                ngWords = listOf("暴力", "差別")
+                ngWords = listOf("暴力", "差別"),
+                dailyTheme = "春の散歩"
             ),
             bleConfig = BleConfig(
                 deviceAddress = "AA:BB:CC:DD:EE:FF",
@@ -96,5 +142,6 @@ class DataStoreSettingsRepositoryTest {
         val actual = repository.observeSettings().first()
 
         assertEquals(expected, actual)
+        assertEquals(expected.rtmpConfig, actual.activeStreamProfile.rtmpConfig)
     }
 }

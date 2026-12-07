@@ -44,6 +44,9 @@ class PersonaPromptBuilder {
             if (persona.ngWords.isNotEmpty()) {
                 appendLine("【禁止】${persona.ngWords.joinToString(separator = "、")}")
             }
+            if (persona.dailyTheme.isNotBlank()) {
+                appendLine("【今日のテーマ】${persona.dailyTheme}")
+            }
             if (recentHistory.isNotEmpty()) {
                 appendLine("【直前の会話】")
                 recentHistory.forEach { turn ->
@@ -54,6 +57,34 @@ class PersonaPromptBuilder {
             appendLine("【最新コメント】")
             appendLine("${comment.author}: ${comment.text}")
             append(RESPONSE_RULE_TEXT)
+        }
+    }
+
+    /**
+     * コメントがない時間に配信者として話しかける発話用のプロンプトを構築する。
+     *
+     * 視聴者コメントの代わりに今日のテーマを話題として与え、短い独り言・呼びかけを生成させる。
+     *
+     * @param persona 適用するキャラクターのペルソナ設定。
+     * @return LLMに渡す単一テキストプロンプト。
+     */
+    fun buildIdlePrompt(persona: PersonaPrompt): String {
+        return buildString {
+            appendLine(persona.systemPrompt.ifBlank { DEFAULT_SYSTEM_PROMPT })
+            if (persona.characterSetting.isNotBlank()) {
+                appendLine("【キャラクター】${persona.characterSetting}")
+            }
+            if (persona.endingRule.isNotBlank()) {
+                appendLine("【語尾】${persona.endingRule}")
+            }
+            if (persona.ngWords.isNotEmpty()) {
+                appendLine("【禁止】${persona.ngWords.joinToString(separator = "、")}")
+            }
+            appendLine("【状況】しばらくコメントが来ていない。")
+            if (persona.dailyTheme.isNotBlank()) {
+                appendLine("【今日のテーマ】${persona.dailyTheme}")
+            }
+            append(IDLE_RULE_TEXT)
         }
     }
 
@@ -161,6 +192,13 @@ class PersonaPromptBuilder {
                 "- 最新コメントに直接答える。質問には結論と具体的な答えを先に示す。\n" +
                 "- 1〜2文の短い日本語の口語にする。文は必ず最後まで書き切る。\n" +
                 "- 同じ語句や文を繰り返さない。英語では答えない。"
+
+        /** アイドル発話時の品質ルール。視聴者への呼びかけとして短く自然な日本語にする。 */
+        const val IDLE_RULE_TEXT =
+            "【ルール】\n" +
+                "- 視聴者に向けて、今日のテーマに沿った短い独り言か呼びかけを1〜2文で話す。\n" +
+                "- 質問への回答ではないので、答えを求める形にしすぎない。\n" +
+                "- 文は必ず最後まで書き切る。英語では話さない。"
 
         /** 語尾ルール適用時に一旦取り除き、後で付け直す句読点の一覧。 */
         val TRAILING_PUNCTUATIONS = listOf("。", "！", "？", "!", "?", ".", "、")
