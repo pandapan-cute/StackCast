@@ -4,9 +4,11 @@ using System.Text.Json;
 using System.Windows;
 using Microsoft.Extensions.Logging;
 using StackCast.Application;
+using StackCast.Domain.Comments;
 using StackCast.Domain.Llm;
 using StackCast.Infrastructure.Llm;
 using StackCast.Infrastructure.StackChan;
+using StackCast.Infrastructure.YouTube;
 
 namespace StackCast.Presentation;
 
@@ -24,6 +26,7 @@ public partial class App : System.Windows.Application
     private ILoggerFactory? _loggerFactory;
     private StackChanBleClient? _stackChan;
     private HttpClient? _httpClient;
+    private HttpClient? _youtubeHttpClient;
 
     /// <summary>
     /// 設定ファイルを読み、StackChan 接続と返答生成を組み立ててメインウィンドウを表示する。
@@ -36,6 +39,7 @@ public partial class App : System.Windows.Application
 
         GenerateReplyUseCase generateReply;
         PersonaSettings persona;
+        var youtubeWatchUrl = string.Empty;
         try
         {
             var settings = LoadSettings();
@@ -57,6 +61,7 @@ public partial class App : System.Windows.Application
             var llmClient = new GeminiLlmClient(_httpClient, apiKey, modelName, new Logger<GeminiLlmClient>(_loggerFactory));
             generateReply = new GenerateReplyUseCase(llmClient);
             persona = ToPersonaSettings(settings.Persona);
+            youtubeWatchUrl = settings.YouTube?.WatchUrl ?? string.Empty;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException)
         {
@@ -65,7 +70,22 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        var window = new MainWindow(_stackChan, generateReply, persona);
+        // YouTube は視聴ページと継続取得を待つため、StackChan や LLM とは別のクライアントと上限時間を使う。
+        _youtubeHttpClient = new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) })
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        var youtubeHttpClient = _youtubeHttpClient;
+        var loggerFactory = _loggerFactory;
+        Func<string, ICommentSource?> createYouTubeSource = url =>
+        {
+            var videoId = YouTubeVideoId.Parse(url);
+            return videoId is null
+                ? null
+                : new YouTubeCommentSource(youtubeHttpClient, videoId, new Logger<YouTubeCommentSource>(loggerFactory));
+        };
+
+        var window = new MainWindow(_stackChan, generateReply, persona, createYouTubeSource, youtubeWatchUrl);
         MainWindow = window;
         window.Show();
     }
@@ -82,6 +102,7 @@ public partial class App : System.Windows.Application
         }
 
         _httpClient?.Dispose();
+        _youtubeHttpClient?.Dispose();
         _loggerFactory?.Dispose();
         base.OnExit(e);
     }
@@ -94,7 +115,7 @@ public partial class App : System.Windows.Application
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var json = File.ReadAllText(path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        return settings ?? new AppSettings(null, null, null);
+        return settings ?? new AppSettings(null, null, null, null);
     }
 
     /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
@@ -106,7 +127,14 @@ public partial class App : System.Windows.Application
         dto?.DailyTheme ?? string.Empty);
 
     /// <summary>設定ファイルの最上位構造。</summary>
-    private sealed record AppSettings(StackChanSettings? StackChan, GeminiSettings? Gemini, PersonaSettingsDto? Persona);
+    private sealed record AppSettings(
+        StackChanSettings? StackChan,
+        GeminiSettings? Gemini,
+        PersonaSettingsDto? Persona,
+        YouTubeSettings? YouTube);
+
+    /// <summary>YouTube 関連の設定。配信 URL は画面でも変更できる。</summary>
+    private sealed record YouTubeSettings(string? WatchUrl);
 
     /// <summary>StackChan 関連の設定。</summary>
     private sealed record StackChanSettings(string? BluetoothAddress);

@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:StackCast.Presentation"
         mc:Ignorable="d"
-        Title="StackCast 検証" Height="460" Width="520">
+        Title="StackCast 検証" Height="880" Width="520">
     <StackPanel Margin="16">
         <TextBlock Text="StackChan 表情テスト" FontSize="16" FontWeight="Bold" Margin="0,0,0,12"/>
         <WrapPanel>
@@ -21,6 +21,14 @@
         <Button x:Name="ReplyButton" Content="返信を生成して送信" Click="OnReplyClick" HorizontalAlignment="Left" Padding="12,4"/>
         <TextBlock x:Name="ReplyText" TextWrapping="Wrap" Margin="0,8,0,0"/>
         <TextBlock x:Name="StatusText" Text="待機中" TextWrapping="Wrap" Margin="0,12,0,0"/>
+        <TextBlock Text="YouTube コメント取得" FontSize="16" FontWeight="Bold" Margin="0,16,0,8"/>
+        <TextBox x:Name="YouTubeUrlTextBox" Margin="0,0,0,8" ToolTip="配信の URL または 11 文字の動画 ID"/>
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="StartYouTubeButton" Content="取得開始" Click="OnStartYouTubeClick" Padding="12,4" Margin="0,0,8,0"/>
+            <Button x:Name="StopYouTubeButton" Content="停止" Click="OnStopYouTubeClick" IsEnabled="False" Padding="12,4"/>
+        </StackPanel>
+        <TextBlock x:Name="YouTubeStatusText" Text="待機中" TextWrapping="Wrap" Margin="0,8,0,8"/>
+        <ListBox x:Name="CommentList" Height="200"/>
     </StackPanel>
 
 </Window>

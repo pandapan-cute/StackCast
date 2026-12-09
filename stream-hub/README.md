@@ -51,3 +51,5 @@ setx GEMINI_API_KEY "<your-api-key>"
 ```
 
 `setx` は保存のみを行い、すでに起動しているプロセスには反映されません。設定後は VS Code やターミナルを完全に閉じてから開き直し、アプリを起動し直してください。
+
+YouTube のコメント取得は、画面の入力欄に配信の URL（または 11 文字の動画 ID）を入れて「取得開始」を押します。`appsettings.json` の `YouTube:WatchUrl` に書けば起動時に初期表示されます。公式 API キーは不要です。
