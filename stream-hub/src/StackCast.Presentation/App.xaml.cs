@@ -64,7 +64,8 @@ public partial class App : System.Windows.Application
                 throw new InvalidOperationException("appsettings.json に StackChan:BluetoothAddress がありません。");
             }
 
-            _stackChan = new StackChanBleClient(address, new Logger<StackChanBleClient>(_loggerFactory));
+            var stackChan = new StackChanBleClient(address, new Logger<StackChanBleClient>(_loggerFactory));
+            _stackChan = stackChan;
 
             // 接続と LLM の両方に上限時間を設ける。API キーが無くても StackChan 単体の検証は続けられる。
             _httpClient = new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) })
@@ -89,7 +90,7 @@ public partial class App : System.Windows.Application
                 voiceVoxBaseUrl,
                 speakerId,
                 new Logger<VoicevoxSpeechSynthesizer>(_loggerFactory));
-            speakText = new SpeakTextUseCase(synthesizer, new NAudioWavPlayer());
+            speakText = new SpeakTextUseCase(synthesizer, new NAudioWavPlayer(), new NAudioWavLipSyncAnalyzer(), stackChan);
             persona = ToPersonaSettings(settings.Persona);
             youtubeWatchUrl = settings.YouTube?.WatchUrl ?? string.Empty;
             tikTokSettings = settings.TikTok;
