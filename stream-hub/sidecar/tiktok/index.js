@@ -57,6 +57,16 @@ async function connectToLive() {
       createTime: data.createTime ?? null,
     });
   });
+  connection.on('member', (data) => {
+    send({
+      type: 'member',
+      msgId: data.msgId ?? null,
+      userId: data.userId ?? null,
+      uniqueId: data.uniqueId ?? null,
+      nickname: data.nickname ?? null,
+      createTime: data.createTime ?? null,
+    });
+  });
   connection.on('streamEnd', () => send({ type: 'status', state: 'streamEnd' }));
   connection.on('disconnected', () => send({ type: 'status', state: 'disconnected' }));
   connection.on('error', (err) => send({ type: 'error', message: describeError(err) }));

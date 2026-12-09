@@ -237,6 +237,12 @@ public partial class MainWindow : Window
                     continue;
                 }
 
+                if (comment.Kind == CommentKind.Join)
+                {
+                    await PresentJoinGreetingAsync(comment, cancellationToken);
+                    continue;
+                }
+
                 var viewer = new ViewerComment(comment.Author, comment.Text);
                 StatusText.Text = $"{comment.Author} への返答を生成中...";
                 var generated = await _generateReply.ExecuteAsync(_persona, viewer, _history, cancellationToken);
@@ -262,6 +268,30 @@ public partial class MainWindow : Window
         {
             // ウィンドウ終了による正常な中断。
         }
+    }
+
+    /// <summary>
+    /// 入室した視聴者への挨拶を今日のテーマ付きで生成し、表情と字幕・音声に反映する。
+    /// 会話履歴には入れない（視聴者の発言ではないため）。
+    /// </summary>
+    private async Task PresentJoinGreetingAsync(LiveComment comment, CancellationToken cancellationToken)
+    {
+        StatusText.Text = $"{comment.Author} さんの入室に挨拶を生成中...";
+        var generated = await _generateReply.GenerateJoinGreetingAsync(_persona, comment.Author, cancellationToken);
+        if (!generated.IsSuccess || generated.Value is null)
+        {
+            StatusText.Text = $"入室の挨拶に失敗: {generated.Stage} / {generated.Error}";
+            return;
+        }
+
+        var draft = generated.Value;
+        ReplyText.Text = draft.Text;
+        var sent = await _stackChan.SetExpressionAsync(draft.Expression, cancellationToken);
+        StatusText.Text = sent.IsSuccess
+            ? $"{comment.Author} さんに挨拶しました（表情: {draft.Expression}）。"
+            : $"挨拶は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+
+        await PresentReplyAsync(new SubtitleCard(comment.Author, comment.Text, draft.Text), cancellationToken);
     }
 
     /// <summary>
@@ -417,7 +447,12 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowAndQueueComment(LiveComment comment)
     {
-        _lastCommentAt = DateTimeOffset.UtcNow;
+        // 入室はアイドル発話の判定に含めない（発言ではないため）。
+        if (comment.Kind == CommentKind.Chat)
+        {
+            _lastCommentAt = DateTimeOffset.UtcNow;
+        }
+
         AddComment(comment);
         _replyQueue.Writer.TryWrite(comment);
     }

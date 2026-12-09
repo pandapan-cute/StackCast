@@ -40,6 +40,22 @@ public class TikTokSidecarMessageParserTests
     }
 
     [Fact]
+    public void memberメッセージは入室イベントのLiveCommentにする()
+    {
+        const string json = """
+            {"type":"member","msgId":"j1","userId":"u2","uniqueId":"carol_id","nickname":"Carol","createTime":"1700000002000"}
+            """;
+
+        var parsed = TikTokSidecarMessageParser.Parse(json, ReceivedAt);
+
+        Assert.Equal(TikTokSidecarEventKind.Join, parsed.Kind);
+        Assert.NotNull(parsed.Comment);
+        Assert.Equal(CommentKind.Join, parsed.Comment.Kind);
+        Assert.Equal("j1", parsed.Comment.Id);
+        Assert.Equal("Carol", parsed.Comment.Author);
+    }
+
+    [Fact]
     public void statusとerrorは詳細文字列として返し_本文の無いchatはUnknownになる()
     {
         var status = TikTokSidecarMessageParser.Parse("""{"type":"status","state":"streamEnd"}""", ReceivedAt);

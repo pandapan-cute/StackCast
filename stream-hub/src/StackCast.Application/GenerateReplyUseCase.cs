@@ -47,6 +47,21 @@ public sealed class GenerateReplyUseCase
         return await GenerateDraftAsync(prompt, persona, cancellationToken);
     }
 
+    /// <summary>
+    /// 入室した視聴者への歓迎と、今日のテーマへの導入を生成する。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定（今日のテーマを含む）。</param>
+    /// <param name="viewerName">入室した視聴者の表示名。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    public async Task<Result<ReplyDraft>> GenerateJoinGreetingAsync(
+        PersonaSettings persona,
+        string viewerName,
+        CancellationToken cancellationToken)
+    {
+        var prompt = ReplyPromptBuilder.BuildJoinPrompt(persona, viewerName);
+        return await GenerateDraftAsync(prompt, persona, cancellationToken);
+    }
+
     private async Task<Result<ReplyDraft>> GenerateDraftAsync(string prompt, PersonaSettings persona, CancellationToken cancellationToken)
     {
         var generated = await _llmClient.GenerateReplyJsonAsync(prompt, cancellationToken);

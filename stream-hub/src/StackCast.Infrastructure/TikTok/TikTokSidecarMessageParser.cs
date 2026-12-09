@@ -9,13 +9,14 @@ namespace StackCast.Infrastructure.TikTok;
 public enum TikTokSidecarEventKind
 {
     Chat,
+    Join,
     Status,
     Error,
     Unknown,
 }
 
 /// <summary>
-/// サイドカーのイベント。Chat のときは Comment、Status/Error のときは Detail に内容が入る。
+/// サイドカーのイベント。Chat と Join のときは Comment、Status/Error のときは Detail に内容が入る。
 /// </summary>
 public sealed record TikTokSidecarEvent(TikTokSidecarEventKind Kind, LiveComment? Comment, string? Detail);
 
@@ -39,6 +40,8 @@ public static class TikTokSidecarMessageParser
         {
             case "chat":
                 return ParseChat(root, receivedAt);
+            case "member":
+                return ParseMember(root, receivedAt);
             case "status":
                 return new TikTokSidecarEvent(TikTokSidecarEventKind.Status, null, ReadString(root, "state"));
             case "error":
@@ -56,19 +59,30 @@ public static class TikTokSidecarMessageParser
             return new TikTokSidecarEvent(TikTokSidecarEventKind.Unknown, null, "chat without comment");
         }
 
+        var comment = BuildComment(root, receivedAt, text, CommentKind.Chat);
+        return new TikTokSidecarEvent(TikTokSidecarEventKind.Chat, comment, null);
+    }
+
+    private static TikTokSidecarEvent ParseMember(JsonElement root, DateTimeOffset receivedAt)
+    {
+        var comment = BuildComment(root, receivedAt, "（入室しました）", CommentKind.Join);
+        return new TikTokSidecarEvent(TikTokSidecarEventKind.Join, comment, null);
+    }
+
+    private static LiveComment BuildComment(JsonElement root, DateTimeOffset receivedAt, string text, CommentKind kind)
+    {
         var author = ReadString(root, "nickname") ?? ReadString(root, "uniqueId") ?? "unknown";
         var msgId = ReadString(root, "msgId");
         var userId = ReadString(root, "userId") ?? "";
         var createTime = ReadString(root, "createTime");
 
-        // msgId が無い場合は同一ユーザーの同一時刻・同一文を同じコメントとみなす。
+        // msgId が無い場合は同一ユーザーの同一時刻・同一本文を同じイベントとみなす。入室の本文は通常コメントと異なる。
         var id = msgId ?? $"{userId}:{createTime}:{text}";
         var receivedTime = long.TryParse(createTime, out var ms)
             ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
             : receivedAt;
 
-        var comment = new LiveComment(CommentPlatform.TikTok, id, author, text, receivedTime);
-        return new TikTokSidecarEvent(TikTokSidecarEventKind.Chat, comment, null);
+        return new LiveComment(CommentPlatform.TikTok, id, author, text, receivedTime, kind);
     }
 
     private static string? ReadString(JsonElement root, string name)

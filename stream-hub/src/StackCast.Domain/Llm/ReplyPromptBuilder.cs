@@ -28,6 +28,12 @@ public static class ReplyPromptBuilder
         "- 質問への回答ではないので、答えを求める形にしすぎない。\n" +
         "- 文は必ず最後まで書き切る。英語では話さない。";
 
+    private const string JoinRuleText =
+        "【ルール】\n" +
+        "- 入室してくれた人の名前を呼び、「見てくれてありがとう」と歓迎する。\n" +
+        "- 今日のテーマを一言添えて、話の入り口を作る。\n" +
+        "- 1〜2文の短い日本語の口語にする。文は必ず最後まで書き切る。英語では話さない。";
+
     /// <summary>語尾ルール適用時に一旦取り除き、後で付け直す句読点。</summary>
     private static readonly string[] TrailingPunctuations = ["。", "！", "？", "!", "?", ".", "、"];
 
@@ -84,6 +90,20 @@ public static class ReplyPromptBuilder
         }
 
         builder.Append(IdleRuleText);
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 入室した視聴者を歓迎し、今日のテーマに話を繋げるためのプロンプトを組み立てる。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定（今日のテーマを含む）。</param>
+    /// <param name="viewerName">入室した視聴者の表示名。</param>
+    public static string BuildJoinPrompt(PersonaSettings persona, string viewerName)
+    {
+        var builder = new StringBuilder();
+        AppendPersonaSections(builder, persona);
+        builder.AppendLine($"【状況】{viewerName} さんが配信に入室した。");
+        builder.Append(JoinRuleText);
         return builder.ToString();
     }
 
