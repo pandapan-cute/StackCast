@@ -1,0 +1,13 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Python (spike-python)
+.venv/
+__pycache__/
+
+# .NET (StackCast solution)
+bin/
+obj/
+.vs/

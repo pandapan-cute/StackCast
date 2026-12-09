@@ -1,0 +1,125 @@
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows;
+using Microsoft.Extensions.Logging;
+using StackCast.Application;
+using StackCast.Domain.Llm;
+using StackCast.Infrastructure.Llm;
+using StackCast.Infrastructure.StackChan;
+
+namespace StackCast.Presentation;
+
+/// <summary>
+/// アプリの起動と終了を担当する。設定の読み込みと依存関係の組み立て（コンポジションルート）を行う。
+/// </summary>
+public partial class App : System.Windows.Application
+{
+    /// <summary>設定ファイルで Gemini のモデル名が空のときに使う既定値。</summary>
+    private const string DefaultGeminiModelName = "gemini-3.8-flash";
+
+    /// <summary>Gemini API キーを読む環境変数名。キーはコードや設定ファイルに書かない。</summary>
+    private const string GeminiApiKeyEnvironmentVariable = "GEMINI_API_KEY";
+
+    private ILoggerFactory? _loggerFactory;
+    private StackChanBleClient? _stackChan;
+    private HttpClient? _httpClient;
+
+    /// <summary>
+    /// 設定ファイルを読み、StackChan 接続と返答生成を組み立ててメインウィンドウを表示する。
+    /// </summary>
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _loggerFactory = LoggerFactory.Create(builder => builder.AddDebug().SetMinimumLevel(LogLevel.Information));
+
+        GenerateReplyUseCase generateReply;
+        PersonaSettings persona;
+        try
+        {
+            var settings = LoadSettings();
+            var address = settings.StackChan?.BluetoothAddress;
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                throw new InvalidOperationException("appsettings.json に StackChan:BluetoothAddress がありません。");
+            }
+
+            _stackChan = new StackChanBleClient(address, new Logger<StackChanBleClient>(_loggerFactory));
+
+            // 接続と LLM の両方に上限時間を設ける。API キーが無くても StackChan 単体の検証は続けられる。
+            _httpClient = new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) })
+            {
+                Timeout = TimeSpan.FromSeconds(60),
+            };
+            var apiKey = Environment.GetEnvironmentVariable(GeminiApiKeyEnvironmentVariable) ?? string.Empty;
+            var modelName = string.IsNullOrWhiteSpace(settings.Gemini?.ModelName) ? DefaultGeminiModelName : settings.Gemini.ModelName;
+            var llmClient = new GeminiLlmClient(_httpClient, apiKey, modelName, new Logger<GeminiLlmClient>(_loggerFactory));
+            generateReply = new GenerateReplyUseCase(llmClient);
+            persona = ToPersonaSettings(settings.Persona);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException)
+        {
+            MessageBox.Show($"設定の読み込みに失敗しました。\n{ex.Message}", "StackCast", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
+
+        var window = new MainWindow(_stackChan, generateReply, persona);
+        MainWindow = window;
+        window.Show();
+    }
+
+    /// <summary>
+    /// BLE 接続を解放してからアプリを終了する。
+    /// </summary>
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (_stackChan is not null)
+        {
+            // WinRT の解放待ちが UI スレッドで詰まらないよう、上限時間を設けて待つ。
+            _stackChan.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        }
+
+        _httpClient?.Dispose();
+        _loggerFactory?.Dispose();
+        base.OnExit(e);
+    }
+
+    /// <summary>
+    /// appsettings.json を読む。
+    /// </summary>
+    private static AppSettings LoadSettings()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        var json = File.ReadAllText(path);
+        var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        return settings ?? new AppSettings(null, null, null);
+    }
+
+    /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
+    private static PersonaSettings ToPersonaSettings(PersonaSettingsDto? dto) => new(
+        dto?.SystemPrompt ?? string.Empty,
+        dto?.CharacterSetting ?? string.Empty,
+        dto?.EndingRule ?? string.Empty,
+        dto?.NgWords ?? [],
+        dto?.DailyTheme ?? string.Empty);
+
+    /// <summary>設定ファイルの最上位構造。</summary>
+    private sealed record AppSettings(StackChanSettings? StackChan, GeminiSettings? Gemini, PersonaSettingsDto? Persona);
+
+    /// <summary>StackChan 関連の設定。</summary>
+    private sealed record StackChanSettings(string? BluetoothAddress);
+
+    /// <summary>Gemini 関連の設定。API キーは含めない（環境変数で渡す）。</summary>
+    private sealed record GeminiSettings(string? ModelName);
+
+    /// <summary>ペルソナ設定。すべて任意項目。</summary>
+    private sealed record PersonaSettingsDto(
+        string? SystemPrompt,
+        string? CharacterSetting,
+        string? EndingRule,
+        List<string>? NgWords,
+        string? DailyTheme);
+}
+

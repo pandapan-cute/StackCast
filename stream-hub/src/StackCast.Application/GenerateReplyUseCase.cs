@@ -1,0 +1,52 @@
+using StackCast.Domain.Common;
+using StackCast.Domain.Llm;
+
+namespace StackCast.Application;
+
+/// <summary>
+/// 視聴者コメントへの返答を生成する。プロンプト構築、LLM 呼び出し、応答解析、語尾ルール適用を順に行う。
+/// </summary>
+public sealed class GenerateReplyUseCase
+{
+    private readonly ILlmClient _llmClient;
+
+    /// <summary>
+    /// ユースケースを作る。
+    /// </summary>
+    /// <param name="llmClient">返答生成に使う LLM クライアント。</param>
+    public GenerateReplyUseCase(ILlmClient llmClient)
+    {
+        _llmClient = llmClient;
+    }
+
+    /// <summary>
+    /// 返答を生成する。失敗は段階名付きの <see cref="Result{T}"/> で返す。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定。</param>
+    /// <param name="comment">応答対象のコメント。</param>
+    /// <param name="history">直前までの会話（古い順）。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    public async Task<Result<ReplyDraft>> ExecuteAsync(
+        PersonaSettings persona,
+        ViewerComment comment,
+        IReadOnlyList<ConversationTurn> history,
+        CancellationToken cancellationToken)
+    {
+        var prompt = ReplyPromptBuilder.BuildPrompt(persona, comment, history);
+
+        var generated = await _llmClient.GenerateReplyJsonAsync(prompt, cancellationToken);
+        if (!generated.IsSuccess || generated.Value is null)
+        {
+            return Result<ReplyDraft>.Failure(generated.Stage ?? "LLM応答生成", generated.Error ?? "不明なエラー");
+        }
+
+        var parsed = ReplyParser.Parse(generated.Value);
+        if (!parsed.IsSuccess || parsed.Value is null)
+        {
+            return Result<ReplyDraft>.Failure(parsed.Stage ?? "LLM応答解析", parsed.Error ?? "不明なエラー");
+        }
+
+        var text = ReplyPromptBuilder.ApplyToneEnding(parsed.Value.Text, persona);
+        return Result<ReplyDraft>.Success(parsed.Value with { Text = text });
+    }
+}
