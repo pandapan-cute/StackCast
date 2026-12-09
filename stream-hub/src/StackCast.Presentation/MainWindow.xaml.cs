@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Threading.Channels;
 using System.Windows;
+using System.Windows.Controls;
 using StackCast.Application;
 using StackCast.Domain.Comments;
 using StackCast.Domain.Llm;
@@ -12,36 +14,47 @@ namespace StackCast.Presentation;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private static readonly TimeSpan YouTubePollingInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CommentPollingInterval = TimeSpan.FromSeconds(5);
     private const int MaxCommentLines = 200;
+    private const int MaxPendingTikTokReplies = 5;
+    private const int MaxHistoryTurns = 10;
+    private static readonly TimeSpan MaxTikTokReplyCommentAge = TimeSpan.FromSeconds(30);
 
     private readonly IStackChanController _stackChan;
     private readonly GenerateReplyUseCase _generateReply;
     private readonly PersonaSettings _persona;
     private readonly Func<string, ICommentSource?> _createCommentSource;
+    private readonly Func<string, ICommentSource?> _createTikTokSource;
     private readonly CommentPollingService _pollingService = new();
     private readonly ObservableCollection<string> _commentLines = [];
     private readonly List<ConversationTurn> _history = [];
-    private CancellationTokenSource? _pollingCts;
+    private CancellationTokenSource? _youTubeCts;
+    private CancellationTokenSource? _tikTokCts;
 
     /// <summary>
     /// 表情の送信先、返答生成、ペルソナ設定、コメント取得元の生成関数を受け取って画面を初期化する。
     /// </summary>
     /// <param name="createCommentSource">配信 URL から YouTube コメント取得元を作る。認識できなければ null を返す。</param>
     /// <param name="youtubeWatchUrl">初期表示する配信 URL。</param>
+    /// <param name="createTikTokSource">ユーザー名または URL から TikTok コメント取得元を作る。認識できなければ null を返す。</param>
+    /// <param name="tikTokUsername">初期表示する TikTok ユーザー名。</param>
     public MainWindow(
         IStackChanController stackChan,
         GenerateReplyUseCase generateReply,
         PersonaSettings persona,
         Func<string, ICommentSource?> createCommentSource,
-        string youtubeWatchUrl)
+        string youtubeWatchUrl,
+        Func<string, ICommentSource?> createTikTokSource,
+        string tikTokUsername)
     {
         _stackChan = stackChan;
         _generateReply = generateReply;
         _persona = persona;
         _createCommentSource = createCommentSource;
+        _createTikTokSource = createTikTokSource;
         InitializeComponent();
         YouTubeUrlTextBox.Text = youtubeWatchUrl;
+        TikTokUserTextBox.Text = tikTokUsername;
         CommentList.ItemsSource = _commentLines;
     }
 
@@ -89,7 +102,7 @@ public partial class MainWindow : Window
 
             var draft = generated.Value;
             ReplyText.Text = draft.Text;
-            _history.Add(new ConversationTurn(comment, draft.Text));
+            AddHistory(new ConversationTurn(comment, draft.Text));
 
             var sent = await _stackChan.SetExpressionAsync(draft.Expression, CancellationToken.None);
             StatusText.Text = sent.IsSuccess
@@ -103,11 +116,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 入力された配信 URL から YouTube コメントの取得を開始し、受信したコメントを一覧へ追加する。
+    /// 入力された配信 URL から YouTube コメントの取得を開始する。
     /// </summary>
     private async void OnStartYouTubeClick(object sender, RoutedEventArgs e)
     {
-        if (_pollingCts is not null)
+        if (_youTubeCts is not null)
         {
             return;
         }
@@ -119,36 +132,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        _pollingCts = new CancellationTokenSource();
-        var cts = _pollingCts;
-        StartYouTubeButton.IsEnabled = false;
-        StopYouTubeButton.IsEnabled = true;
-        YouTubeStatusText.Text = "コメントを取得中...";
-
+        var cts = new CancellationTokenSource();
+        _youTubeCts = cts;
         try
         {
-            await _pollingService.RunAsync(
-                source,
-                YouTubePollingInterval,
-                AddComment,
-                error => YouTubeStatusText.Text = $"失敗: {error}",
-                cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // 停止ボタンまたはウィンドウ終了による正常な中断。
+            await PollCommentsAsync(source, cts.Token, StartYouTubeButton, StopYouTubeButton, YouTubeStatusText, AddComment);
         }
         finally
         {
+            _youTubeCts = null;
             cts.Dispose();
-            if (ReferenceEquals(_pollingCts, cts))
-            {
-                _pollingCts = null;
-            }
-
-            StartYouTubeButton.IsEnabled = true;
-            StopYouTubeButton.IsEnabled = false;
-            YouTubeStatusText.Text = "停止しました。";
         }
     }
 
@@ -157,7 +150,149 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnStopYouTubeClick(object sender, RoutedEventArgs e)
     {
-        _pollingCts?.Cancel();
+        _youTubeCts?.Cancel();
+    }
+
+    /// <summary>
+    /// 入力された TikTok ユーザー名または URL からサイドカー経由のコメント取得を開始する。
+    /// 取得したコメントは一覧に表示し、順番に Gemini へ送って自動返信する。
+    /// </summary>
+    private async void OnStartTikTokClick(object sender, RoutedEventArgs e)
+    {
+        if (_tikTokCts is not null)
+        {
+            return;
+        }
+
+        var source = _createTikTokSource(TikTokUserTextBox.Text.Trim());
+        if (source is null)
+        {
+            TikTokStatusText.Text = "ユーザー名または URL を認識できません。";
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _tikTokCts = cts;
+        var replyQueue = Channel.CreateBounded<LiveComment>(new BoundedChannelOptions(MaxPendingTikTokReplies)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+        });
+        var replyWorker = RunTikTokAutoReplyAsync(replyQueue.Reader, cts.Token);
+        try
+        {
+            await PollCommentsAsync(source, cts.Token, StartTikTokButton, StopTikTokButton, TikTokStatusText, comment =>
+            {
+                AddComment(comment);
+                replyQueue.Writer.TryWrite(comment);
+            });
+        }
+        finally
+        {
+            replyQueue.Writer.TryComplete();
+            try
+            {
+                await replyWorker;
+            }
+            catch (OperationCanceledException)
+            {
+                // 停止による中断。
+            }
+
+            _tikTokCts = null;
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// キューに溜まった TikTok コメントを 1 件ずつ Gemini で返信生成し、本文と表情を反映する。
+    /// </summary>
+    private async Task RunTikTokAutoReplyAsync(ChannelReader<LiveComment> comments, CancellationToken cancellationToken)
+    {
+        await foreach (var comment in comments.ReadAllAsync(cancellationToken))
+        {
+            // 待ち時間が長くなったコメントへ今の話題で返すと不自然なので飛ばす。
+            if (DateTimeOffset.UtcNow - comment.ReceivedAt > MaxTikTokReplyCommentAge)
+            {
+                StatusText.Text = $"{comment.Author} のコメントは古いため返信をスキップしました。";
+                continue;
+            }
+
+            var viewer = new ViewerComment(comment.Author, comment.Text);
+            StatusText.Text = $"{comment.Author} への返答を生成中...";
+            var generated = await _generateReply.ExecuteAsync(_persona, viewer, _history, cancellationToken);
+            if (!generated.IsSuccess || generated.Value is null)
+            {
+                StatusText.Text = $"返答生成に失敗: {generated.Stage} / {generated.Error}";
+                continue;
+            }
+
+            var draft = generated.Value;
+            ReplyText.Text = draft.Text;
+            AddHistory(new ConversationTurn(viewer, draft.Text));
+
+            var sent = await _stackChan.SetExpressionAsync(draft.Expression, cancellationToken);
+            StatusText.Text = sent.IsSuccess
+                ? $"{comment.Author} への返答を生成しました（表情: {draft.Expression}）。"
+                : $"返答は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+        }
+    }
+
+    /// <summary>
+    /// TikTok コメントの取得を停止する。サイドカーは取得元の破棄で終了する。
+    /// </summary>
+    private void OnStopTikTokClick(object sender, RoutedEventArgs e)
+    {
+        _tikTokCts?.Cancel();
+    }
+
+    /// <summary>
+    /// コメント取得元を定期的にポーリングし、取得したコメントを onComment へ渡す。停止時は取得元を破棄する。
+    /// </summary>
+    private async Task PollCommentsAsync(
+        ICommentSource source,
+        CancellationToken cancellationToken,
+        System.Windows.Controls.Button startButton,
+        System.Windows.Controls.Button stopButton,
+        TextBlock statusText,
+        Action<LiveComment> onComment)
+    {
+        startButton.IsEnabled = false;
+        stopButton.IsEnabled = true;
+        statusText.Text = "コメントを取得中...";
+
+        try
+        {
+            await _pollingService.RunAsync(
+                source,
+                CommentPollingInterval,
+                onComment,
+                error => statusText.Text = $"失敗: {error}",
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // 停止ボタンまたはウィンドウ終了による正常な中断。
+        }
+        finally
+        {
+            (source as IDisposable)?.Dispose();
+            startButton.IsEnabled = true;
+            stopButton.IsEnabled = false;
+            statusText.Text = "停止しました。";
+        }
+    }
+
+    /// <summary>
+    /// 会話履歴へ 1 往復を追加し、上限を超えた古い往復を取り除く。
+    /// </summary>
+    private void AddHistory(ConversationTurn turn)
+    {
+        _history.Add(turn);
+        while (_history.Count > MaxHistoryTurns)
+        {
+            _history.RemoveAt(0);
+        }
     }
 
     /// <summary>
@@ -179,7 +314,8 @@ public partial class MainWindow : Window
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {
-        _pollingCts?.Cancel();
+        _youTubeCts?.Cancel();
+        _tikTokCts?.Cancel();
         base.OnClosed(e);
     }
 }

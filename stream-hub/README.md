@@ -53,3 +53,12 @@ setx GEMINI_API_KEY "<your-api-key>"
 `setx` は保存のみを行い、すでに起動しているプロセスには反映されません。設定後は VS Code やターミナルを完全に閉じてから開き直し、アプリを起動し直してください。
 
 YouTube のコメント取得は、画面の入力欄に配信の URL（または 11 文字の動画 ID）を入れて「取得開始」を押します。`appsettings.json` の `YouTube:WatchUrl` に書けば起動時に初期表示されます。公式 API キーは不要です。
+
+TikTok のコメント取得は、Node.js サイドカーを使います。初回だけ次を実行してください（Node.js が必要です）。
+
+```powershell
+cd sidecar\tiktok
+npm.cmd install
+```
+
+画面の入力欄にユーザー名（`@name`、`name`、または `tiktok.com/@name` の URL）を入れて「取得開始」を押します。`appsettings.json` の `TikTok:Username` に書けば起動時に初期表示されます。`TikTok:NodeExecutable` には Node.js の実行ファイル（既定は `node`）を指定できます。配信中でないユーザーを指定すると、画面にエラーが表示されます。

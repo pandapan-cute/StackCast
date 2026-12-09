@@ -11,3 +11,6 @@ __pycache__/
 bin/
 obj/
 .vs/
+
+# Node sidecar (TikTok)
+node_modules/

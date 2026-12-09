@@ -8,6 +8,7 @@ using StackCast.Domain.Comments;
 using StackCast.Domain.Llm;
 using StackCast.Infrastructure.Llm;
 using StackCast.Infrastructure.StackChan;
+using StackCast.Infrastructure.TikTok;
 using StackCast.Infrastructure.YouTube;
 
 namespace StackCast.Presentation;
@@ -22,6 +23,9 @@ public partial class App : System.Windows.Application
 
     /// <summary>Gemini API キーを読む環境変数名。キーはコードや設定ファイルに書かない。</summary>
     private const string GeminiApiKeyEnvironmentVariable = "GEMINI_API_KEY";
+
+    /// <summary>TikTok サイドカーの Node.js 実行ファイルの既定値。</summary>
+    private const string DefaultNodeExecutable = "node";
 
     private ILoggerFactory? _loggerFactory;
     private StackChanBleClient? _stackChan;
@@ -40,6 +44,7 @@ public partial class App : System.Windows.Application
         GenerateReplyUseCase generateReply;
         PersonaSettings persona;
         var youtubeWatchUrl = string.Empty;
+        TikTokSettings? tikTokSettings = null;
         try
         {
             var settings = LoadSettings();
@@ -62,6 +67,7 @@ public partial class App : System.Windows.Application
             generateReply = new GenerateReplyUseCase(llmClient);
             persona = ToPersonaSettings(settings.Persona);
             youtubeWatchUrl = settings.YouTube?.WatchUrl ?? string.Empty;
+            tikTokSettings = settings.TikTok;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException)
         {
@@ -85,7 +91,27 @@ public partial class App : System.Windows.Application
                 : new YouTubeCommentSource(youtubeHttpClient, videoId, new Logger<YouTubeCommentSource>(loggerFactory));
         };
 
-        var window = new MainWindow(_stackChan, generateReply, persona, createYouTubeSource, youtubeWatchUrl);
+        // TikTok は Node.js サイドカーを子プロセスとして起動するため、実行ファイルとスクリプトの場所を解決する。
+        var tikTokNode = tikTokSettings?.NodeExecutable;
+        var nodeExecutable = string.IsNullOrWhiteSpace(tikTokNode) ? DefaultNodeExecutable : tikTokNode;
+        var tikTokUsername = tikTokSettings?.Username ?? string.Empty;
+        var sidecarScript = FindTikTokSidecarScript();
+        Func<string, ICommentSource?> createTikTokSource = input =>
+        {
+            var username = TikTokUsername.Parse(input);
+            return username is null
+                ? null
+                : new TikTokSidecarCommentSource(username, nodeExecutable, sidecarScript, new Logger<TikTokSidecarCommentSource>(loggerFactory));
+        };
+
+        var window = new MainWindow(
+            _stackChan,
+            generateReply,
+            persona,
+            createYouTubeSource,
+            youtubeWatchUrl,
+            createTikTokSource,
+            tikTokUsername);
         MainWindow = window;
         window.Show();
     }
@@ -108,6 +134,24 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
+    /// 実行ファイルの親ディレクトリをさかのぼって TikTok サイドカーの index.js を探す。
+    /// 見つからない場合は実行ディレクトリ直下の想定パスを返し、起動時のエラーとして表示させる。
+    /// </summary>
+    private static string FindTikTokSidecarScript()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "sidecar", "tiktok", "index.js");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, "sidecar", "tiktok", "index.js");
+    }
+
+    /// <summary>
     /// appsettings.json を読む。
     /// </summary>
     private static AppSettings LoadSettings()
@@ -115,7 +159,7 @@ public partial class App : System.Windows.Application
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var json = File.ReadAllText(path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        return settings ?? new AppSettings(null, null, null, null);
+        return settings ?? new AppSettings(null, null, null, null, null);
     }
 
     /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
@@ -131,10 +175,14 @@ public partial class App : System.Windows.Application
         StackChanSettings? StackChan,
         GeminiSettings? Gemini,
         PersonaSettingsDto? Persona,
-        YouTubeSettings? YouTube);
+        YouTubeSettings? YouTube,
+        TikTokSettings? TikTok);
 
     /// <summary>YouTube 関連の設定。配信 URL は画面でも変更できる。</summary>
     private sealed record YouTubeSettings(string? WatchUrl);
+
+    /// <summary>TikTok 関連の設定。Node.js の実行ファイル名と初期表示するユーザー名。</summary>
+    private sealed record TikTokSettings(string? NodeExecutable, string? Username);
 
     /// <summary>StackChan 関連の設定。</summary>
     private sealed record StackChanSettings(string? BluetoothAddress);
