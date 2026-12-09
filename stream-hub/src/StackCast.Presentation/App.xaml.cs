@@ -6,9 +6,11 @@ using Microsoft.Extensions.Logging;
 using StackCast.Application;
 using StackCast.Domain.Comments;
 using StackCast.Domain.Llm;
+using StackCast.Infrastructure.Audio;
 using StackCast.Infrastructure.Llm;
 using StackCast.Infrastructure.StackChan;
 using StackCast.Infrastructure.TikTok;
+using StackCast.Infrastructure.Voicevox;
 using StackCast.Infrastructure.YouTube;
 
 namespace StackCast.Presentation;
@@ -27,10 +29,17 @@ public partial class App : System.Windows.Application
     /// <summary>TikTok サイドカーの Node.js 実行ファイルの既定値。</summary>
     private const string DefaultNodeExecutable = "node";
 
+    /// <summary>VOICEVOX Engine の既定の URL。設定ファイルで空のときに使う。</summary>
+    private const string DefaultVoiceVoxBaseUrl = "http://127.0.0.1:50021";
+
+    /// <summary>VOICEVOX のスタイル ID の既定値。設定ファイルで省略されたときに使う。</summary>
+    private const int DefaultVoiceVoxSpeakerId = 3;
+
     private ILoggerFactory? _loggerFactory;
     private StackChanBleClient? _stackChan;
     private HttpClient? _httpClient;
     private HttpClient? _youtubeHttpClient;
+    private HttpClient? _voiceVoxHttpClient;
 
     /// <summary>
     /// 設定ファイルを読み、StackChan 接続と返答生成を組み立ててメインウィンドウを表示する。
@@ -42,6 +51,7 @@ public partial class App : System.Windows.Application
         _loggerFactory = LoggerFactory.Create(builder => builder.AddDebug().SetMinimumLevel(LogLevel.Information));
 
         GenerateReplyUseCase generateReply;
+        SpeakTextUseCase speakText;
         PersonaSettings persona;
         var youtubeWatchUrl = string.Empty;
         TikTokSettings? tikTokSettings = null;
@@ -65,6 +75,21 @@ public partial class App : System.Windows.Application
             var modelName = string.IsNullOrWhiteSpace(settings.Gemini?.ModelName) ? DefaultGeminiModelName : settings.Gemini.ModelName;
             var llmClient = new GeminiLlmClient(_httpClient, apiKey, modelName, new Logger<GeminiLlmClient>(_loggerFactory));
             generateReply = new GenerateReplyUseCase(llmClient);
+
+            // VOICEVOX Engine が未起動なら音声合成が失敗するだけで、返答と表情の処理は続けられる。
+            _voiceVoxHttpClient = new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) })
+            {
+                Timeout = TimeSpan.FromSeconds(30),
+            };
+            var voiceVoxBaseUrlSetting = settings.VoiceVox?.BaseUrl;
+            var voiceVoxBaseUrl = string.IsNullOrWhiteSpace(voiceVoxBaseUrlSetting) ? DefaultVoiceVoxBaseUrl : voiceVoxBaseUrlSetting;
+            var speakerId = settings.VoiceVox?.SpeakerId ?? DefaultVoiceVoxSpeakerId;
+            var synthesizer = new VoicevoxSpeechSynthesizer(
+                _voiceVoxHttpClient,
+                voiceVoxBaseUrl,
+                speakerId,
+                new Logger<VoicevoxSpeechSynthesizer>(_loggerFactory));
+            speakText = new SpeakTextUseCase(synthesizer, new NAudioWavPlayer());
             persona = ToPersonaSettings(settings.Persona);
             youtubeWatchUrl = settings.YouTube?.WatchUrl ?? string.Empty;
             tikTokSettings = settings.TikTok;
@@ -107,6 +132,7 @@ public partial class App : System.Windows.Application
         var window = new MainWindow(
             _stackChan,
             generateReply,
+            speakText,
             persona,
             createYouTubeSource,
             youtubeWatchUrl,
@@ -129,6 +155,7 @@ public partial class App : System.Windows.Application
 
         _httpClient?.Dispose();
         _youtubeHttpClient?.Dispose();
+        _voiceVoxHttpClient?.Dispose();
         _loggerFactory?.Dispose();
         base.OnExit(e);
     }
@@ -159,7 +186,7 @@ public partial class App : System.Windows.Application
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var json = File.ReadAllText(path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        return settings ?? new AppSettings(null, null, null, null, null);
+        return settings ?? new AppSettings(null, null, null, null, null, null);
     }
 
     /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
@@ -176,7 +203,11 @@ public partial class App : System.Windows.Application
         GeminiSettings? Gemini,
         PersonaSettingsDto? Persona,
         YouTubeSettings? YouTube,
-        TikTokSettings? TikTok);
+        TikTokSettings? TikTok,
+        VoiceVoxSettings? VoiceVox);
+
+    /// <summary>VOICEVOX 関連の設定。エンジンの URL とスタイル ID。</summary>
+    private sealed record VoiceVoxSettings(string? BaseUrl, int? SpeakerId);
 
     /// <summary>YouTube 関連の設定。配信 URL は画面でも変更できる。</summary>
     private sealed record YouTubeSettings(string? WatchUrl);

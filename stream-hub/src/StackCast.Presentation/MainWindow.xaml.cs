@@ -22,6 +22,7 @@ public partial class MainWindow : Window
 
     private readonly IStackChanController _stackChan;
     private readonly GenerateReplyUseCase _generateReply;
+    private readonly SpeakTextUseCase _speakText;
     private readonly PersonaSettings _persona;
     private readonly Func<string, ICommentSource?> _createCommentSource;
     private readonly Func<string, ICommentSource?> _createTikTokSource;
@@ -40,8 +41,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _tikTokCts;
 
     /// <summary>
-    /// 表情の送信先、返答生成、ペルソナ設定、コメント取得元の生成関数を受け取って画面を初期化する。
+    /// 表情の送信先、返答生成、音声再生、ペルソナ設定、コメント取得元の生成関数を受け取って画面を初期化する。
     /// </summary>
+    /// <param name="speakText">返答テキストを音声化して PC から再生するユースケース。</param>
     /// <param name="createCommentSource">配信 URL から YouTube コメント取得元を作る。認識できなければ null を返す。</param>
     /// <param name="youtubeWatchUrl">初期表示する配信 URL。</param>
     /// <param name="createTikTokSource">ユーザー名または URL から TikTok コメント取得元を作る。認識できなければ null を返す。</param>
@@ -49,6 +51,7 @@ public partial class MainWindow : Window
     public MainWindow(
         IStackChanController stackChan,
         GenerateReplyUseCase generateReply,
+        SpeakTextUseCase speakText,
         PersonaSettings persona,
         Func<string, ICommentSource?> createCommentSource,
         string youtubeWatchUrl,
@@ -57,6 +60,7 @@ public partial class MainWindow : Window
     {
         _stackChan = stackChan;
         _generateReply = generateReply;
+        _speakText = speakText;
         _persona = persona;
         _createCommentSource = createCommentSource;
         _createTikTokSource = createTikTokSource;
@@ -117,6 +121,8 @@ public partial class MainWindow : Window
             StatusText.Text = sent.IsSuccess
                 ? $"返答を生成しました（表情: {draft.Expression}）。"
                 : $"返答は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+
+            await SpeakReplyAsync(draft.Text, CancellationToken.None);
         }
         finally
         {
@@ -227,11 +233,27 @@ public partial class MainWindow : Window
                 StatusText.Text = sent.IsSuccess
                     ? $"{comment.Author} への返答を生成しました（表情: {draft.Expression}）。"
                     : $"返答は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+
+                await SpeakReplyAsync(draft.Text, cancellationToken);
             }
         }
         catch (OperationCanceledException)
         {
             // ウィンドウ終了による正常な中断。
+        }
+    }
+
+    /// <summary>
+    /// 返答テキストを音声化して再生する。再生が終わるまで待ち、音声の失敗は状態欄に表示する。
+    /// 返答は 1 件ずつ再生し、音声が重ならないよう自動返信ワーカーから順に呼ぶ。
+    /// </summary>
+    private async Task SpeakReplyAsync(string text, CancellationToken cancellationToken)
+    {
+        StatusText.Text = "返答を音声で再生中...";
+        var spoken = await _speakText.ExecuteAsync(text, cancellationToken);
+        if (!spoken.IsSuccess)
+        {
+            StatusText.Text = $"返答は表示しましたが音声に失敗: {spoken.Stage} / {spoken.Error}";
         }
     }
 
