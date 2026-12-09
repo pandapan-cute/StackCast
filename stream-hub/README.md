@@ -45,6 +45,7 @@ dotnet run --project stream-hub/src/StackCast.Presentation
 ## 設定
 
 - `src/StackCast.Presentation/appsettings.json` に StackChan の BLE アドレス、Gemini のモデル名、ペルソナ設定を書きます。
+- `Subtitle:Port`（既定 `8765`）は字幕サーバーのポートです。OBS のブラウザソースで `http://localhost:8765/` を開くと字幕が表示されます。
 - Gemini の API キーは設定ファイルに書かず、環境変数 `GEMINI_API_KEY` で渡します。キーを設定してからアプリを起動してください。
 
 ```powershell

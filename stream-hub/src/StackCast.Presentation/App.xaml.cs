@@ -6,9 +6,11 @@ using Microsoft.Extensions.Logging;
 using StackCast.Application;
 using StackCast.Domain.Comments;
 using StackCast.Domain.Llm;
+using StackCast.Domain.Subtitle;
 using StackCast.Infrastructure.Audio;
 using StackCast.Infrastructure.Llm;
 using StackCast.Infrastructure.StackChan;
+using StackCast.Infrastructure.Subtitle;
 using StackCast.Infrastructure.TikTok;
 using StackCast.Infrastructure.Voicevox;
 using StackCast.Infrastructure.YouTube;
@@ -35,8 +37,12 @@ public partial class App : System.Windows.Application
     /// <summary>VOICEVOX のスタイル ID の既定値。設定ファイルで省略されたときに使う。</summary>
     private const int DefaultVoiceVoxSpeakerId = 3;
 
+    /// <summary>字幕サーバーの既定のポート番号。OBS のブラウザソースはこのポートを開く。</summary>
+    private const int DefaultSubtitlePort = 8765;
+
     private ILoggerFactory? _loggerFactory;
     private StackChanBleClient? _stackChan;
+    private LocalSubtitleServer? _subtitleServer;
     private HttpClient? _httpClient;
     private HttpClient? _youtubeHttpClient;
     private HttpClient? _voiceVoxHttpClient;
@@ -53,6 +59,7 @@ public partial class App : System.Windows.Application
         GenerateReplyUseCase generateReply;
         SpeakTextUseCase speakText;
         PersonaSettings persona;
+        ISubtitleSink subtitles;
         var youtubeWatchUrl = string.Empty;
         TikTokSettings? tikTokSettings = null;
         try
@@ -63,6 +70,18 @@ public partial class App : System.Windows.Application
             {
                 throw new InvalidOperationException("appsettings.json に StackChan:BluetoothAddress がありません。");
             }
+
+            // 字幕サーバーは配信画面（OBS ブラウザソース）用。起動に失敗しても返答と音声の処理は続ける。
+            _subtitleServer = new LocalSubtitleServer(
+                settings.Subtitle?.Port ?? DefaultSubtitlePort,
+                new Logger<LocalSubtitleServer>(_loggerFactory));
+            var subtitleStart = _subtitleServer.Start();
+            if (!subtitleStart.IsSuccess)
+            {
+                MessageBox.Show($"字幕サーバーを起動できませんでした。\n{subtitleStart.Error}\n字幕なしで続行します。", "StackCast", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            subtitles = _subtitleServer;
 
             var stackChan = new StackChanBleClient(address, new Logger<StackChanBleClient>(_loggerFactory));
             _stackChan = stackChan;
@@ -134,6 +153,7 @@ public partial class App : System.Windows.Application
             _stackChan,
             generateReply,
             speakText,
+            subtitles,
             persona,
             createYouTubeSource,
             youtubeWatchUrl,
@@ -157,6 +177,11 @@ public partial class App : System.Windows.Application
         _httpClient?.Dispose();
         _youtubeHttpClient?.Dispose();
         _voiceVoxHttpClient?.Dispose();
+        if (_subtitleServer is not null)
+        {
+            _subtitleServer.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        }
+
         _loggerFactory?.Dispose();
         base.OnExit(e);
     }
@@ -187,7 +212,7 @@ public partial class App : System.Windows.Application
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var json = File.ReadAllText(path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        return settings ?? new AppSettings(null, null, null, null, null, null);
+        return settings ?? new AppSettings(null, null, null, null, null, null, null);
     }
 
     /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
@@ -205,7 +230,11 @@ public partial class App : System.Windows.Application
         PersonaSettingsDto? Persona,
         YouTubeSettings? YouTube,
         TikTokSettings? TikTok,
-        VoiceVoxSettings? VoiceVox);
+        VoiceVoxSettings? VoiceVox,
+        SubtitleSettings? Subtitle);
+
+    /// <summary>字幕サーバーの設定。待ち受けポート（省略時 8765）。</summary>
+    private sealed record SubtitleSettings(int? Port);
 
     /// <summary>VOICEVOX 関連の設定。エンジンの URL とスタイル ID。</summary>
     private sealed record VoiceVoxSettings(string? BaseUrl, int? SpeakerId);
