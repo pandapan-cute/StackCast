@@ -16,9 +16,9 @@ public partial class MainWindow : Window
 {
     private static readonly TimeSpan CommentPollingInterval = TimeSpan.FromSeconds(5);
     private const int MaxCommentLines = 200;
-    private const int MaxPendingTikTokReplies = 5;
+    private const int MaxPendingAutoReplies = 5;
     private const int MaxHistoryTurns = 10;
-    private static readonly TimeSpan MaxTikTokReplyCommentAge = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxAutoReplyCommentAge = TimeSpan.FromSeconds(30);
 
     private readonly IStackChanController _stackChan;
     private readonly GenerateReplyUseCase _generateReply;
@@ -28,6 +28,14 @@ public partial class MainWindow : Window
     private readonly CommentPollingService _pollingService = new();
     private readonly ObservableCollection<string> _commentLines = [];
     private readonly List<ConversationTurn> _history = [];
+    private readonly Channel<LiveComment> _replyQueue = Channel.CreateBounded<LiveComment>(
+        new BoundedChannelOptions(MaxPendingAutoReplies)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+        });
+    private readonly CancellationTokenSource _replyCts = new();
+    private readonly Task _replyWorker;
     private CancellationTokenSource? _youTubeCts;
     private CancellationTokenSource? _tikTokCts;
 
@@ -56,6 +64,7 @@ public partial class MainWindow : Window
         YouTubeUrlTextBox.Text = youtubeWatchUrl;
         TikTokUserTextBox.Text = tikTokUsername;
         CommentList.ItemsSource = _commentLines;
+        _replyWorker = RunAutoReplyAsync(_replyQueue.Reader, _replyCts.Token);
     }
 
     /// <summary>
@@ -136,7 +145,7 @@ public partial class MainWindow : Window
         _youTubeCts = cts;
         try
         {
-            await PollCommentsAsync(source, cts.Token, StartYouTubeButton, StopYouTubeButton, YouTubeStatusText, AddComment);
+            await PollCommentsAsync(source, cts.Token, StartYouTubeButton, StopYouTubeButton, YouTubeStatusText, ShowAndQueueComment);
         }
         finally
         {
@@ -173,68 +182,56 @@ public partial class MainWindow : Window
 
         var cts = new CancellationTokenSource();
         _tikTokCts = cts;
-        var replyQueue = Channel.CreateBounded<LiveComment>(new BoundedChannelOptions(MaxPendingTikTokReplies)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-        });
-        var replyWorker = RunTikTokAutoReplyAsync(replyQueue.Reader, cts.Token);
         try
         {
-            await PollCommentsAsync(source, cts.Token, StartTikTokButton, StopTikTokButton, TikTokStatusText, comment =>
-            {
-                AddComment(comment);
-                replyQueue.Writer.TryWrite(comment);
-            });
+            await PollCommentsAsync(source, cts.Token, StartTikTokButton, StopTikTokButton, TikTokStatusText, ShowAndQueueComment);
         }
         finally
         {
-            replyQueue.Writer.TryComplete();
-            try
-            {
-                await replyWorker;
-            }
-            catch (OperationCanceledException)
-            {
-                // 停止による中断。
-            }
-
             _tikTokCts = null;
             cts.Dispose();
         }
     }
 
     /// <summary>
-    /// キューに溜まった TikTok コメントを 1 件ずつ Gemini で返信生成し、本文と表情を反映する。
+    /// 自動返信キューから配信コメントを 1 件ずつ取り出し、Gemini で返信生成して本文と表情を反映する。
+    /// 投稿から時間が経ったコメントは返信しない。ワーカーは 1 つだけで、表情送信の衝突を避ける。
     /// </summary>
-    private async Task RunTikTokAutoReplyAsync(ChannelReader<LiveComment> comments, CancellationToken cancellationToken)
+    private async Task RunAutoReplyAsync(ChannelReader<LiveComment> comments, CancellationToken cancellationToken)
     {
-        await foreach (var comment in comments.ReadAllAsync(cancellationToken))
+        try
         {
-            // 待ち時間が長くなったコメントへ今の話題で返すと不自然なので飛ばす。
-            if (DateTimeOffset.UtcNow - comment.ReceivedAt > MaxTikTokReplyCommentAge)
+            await foreach (var comment in comments.ReadAllAsync(cancellationToken))
             {
-                StatusText.Text = $"{comment.Author} のコメントは古いため返信をスキップしました。";
-                continue;
+                // 待ち時間が長くなったコメントへ今の話題で返すと不自然なので飛ばす。
+                if (DateTimeOffset.UtcNow - comment.ReceivedAt > MaxAutoReplyCommentAge)
+                {
+                    StatusText.Text = $"{comment.Author} のコメントは古いため返信をスキップしました。";
+                    continue;
+                }
+
+                var viewer = new ViewerComment(comment.Author, comment.Text);
+                StatusText.Text = $"{comment.Author} への返答を生成中...";
+                var generated = await _generateReply.ExecuteAsync(_persona, viewer, _history, cancellationToken);
+                if (!generated.IsSuccess || generated.Value is null)
+                {
+                    StatusText.Text = $"返答生成に失敗: {generated.Stage} / {generated.Error}";
+                    continue;
+                }
+
+                var draft = generated.Value;
+                ReplyText.Text = draft.Text;
+                AddHistory(new ConversationTurn(viewer, draft.Text));
+
+                var sent = await _stackChan.SetExpressionAsync(draft.Expression, cancellationToken);
+                StatusText.Text = sent.IsSuccess
+                    ? $"{comment.Author} への返答を生成しました（表情: {draft.Expression}）。"
+                    : $"返答は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
             }
-
-            var viewer = new ViewerComment(comment.Author, comment.Text);
-            StatusText.Text = $"{comment.Author} への返答を生成中...";
-            var generated = await _generateReply.ExecuteAsync(_persona, viewer, _history, cancellationToken);
-            if (!generated.IsSuccess || generated.Value is null)
-            {
-                StatusText.Text = $"返答生成に失敗: {generated.Stage} / {generated.Error}";
-                continue;
-            }
-
-            var draft = generated.Value;
-            ReplyText.Text = draft.Text;
-            AddHistory(new ConversationTurn(viewer, draft.Text));
-
-            var sent = await _stackChan.SetExpressionAsync(draft.Expression, cancellationToken);
-            StatusText.Text = sent.IsSuccess
-                ? $"{comment.Author} への返答を生成しました（表情: {draft.Expression}）。"
-                : $"返答は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+        }
+        catch (OperationCanceledException)
+        {
+            // ウィンドウ終了による正常な中断。
         }
     }
 
@@ -310,12 +307,23 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ウィンドウを閉じる際に YouTube コメントの取得を止める。
+    /// コメントを一覧に表示し、自動返信キューへ入れる。キューが満杯なら最も古い待ちコメントを捨てる。
+    /// </summary>
+    private void ShowAndQueueComment(LiveComment comment)
+    {
+        AddComment(comment);
+        _replyQueue.Writer.TryWrite(comment);
+    }
+
+    /// <summary>
+    /// ウィンドウを閉じる際に YouTube と TikTok のコメント取得、自動返信ワーカーを止める。
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {
         _youTubeCts?.Cancel();
         _tikTokCts?.Cancel();
+        _replyQueue.Writer.TryComplete();
+        _replyCts.Cancel();
         base.OnClosed(e);
     }
 }
