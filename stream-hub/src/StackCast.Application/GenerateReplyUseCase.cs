@@ -33,7 +33,22 @@ public sealed class GenerateReplyUseCase
         CancellationToken cancellationToken)
     {
         var prompt = ReplyPromptBuilder.BuildPrompt(persona, comment, history);
+        return await GenerateDraftAsync(prompt, persona, cancellationToken);
+    }
 
+    /// <summary>
+    /// コメントがない時間の独り言を、今日のテーマを元に生成する。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定（今日のテーマを含む）。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    public async Task<Result<ReplyDraft>> GenerateIdleAsync(PersonaSettings persona, CancellationToken cancellationToken)
+    {
+        var prompt = ReplyPromptBuilder.BuildIdlePrompt(persona);
+        return await GenerateDraftAsync(prompt, persona, cancellationToken);
+    }
+
+    private async Task<Result<ReplyDraft>> GenerateDraftAsync(string prompt, PersonaSettings persona, CancellationToken cancellationToken)
+    {
         var generated = await _llmClient.GenerateReplyJsonAsync(prompt, cancellationToken);
         if (!generated.IsSuccess || generated.Value is null)
         {

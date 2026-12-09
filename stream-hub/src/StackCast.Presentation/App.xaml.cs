@@ -40,6 +40,9 @@ public partial class App : System.Windows.Application
     /// <summary>字幕サーバーの既定のポート番号。OBS のブラウザソースはこのポートを開く。</summary>
     private const int DefaultSubtitlePort = 8765;
 
+    /// <summary>アイドルトークの既定の無コメント待ち時間（秒）。Android 版と同じ 180 秒。</summary>
+    private const int DefaultIdleSpeechSeconds = 180;
+
     private ILoggerFactory? _loggerFactory;
     private StackChanBleClient? _stackChan;
     private LocalSubtitleServer? _subtitleServer;
@@ -62,6 +65,7 @@ public partial class App : System.Windows.Application
         ISubtitleSink subtitles;
         var youtubeWatchUrl = string.Empty;
         TikTokSettings? tikTokSettings = null;
+        var idleSeconds = DefaultIdleSpeechSeconds;
         try
         {
             var settings = LoadSettings();
@@ -113,6 +117,7 @@ public partial class App : System.Windows.Application
             persona = ToPersonaSettings(settings.Persona);
             youtubeWatchUrl = settings.YouTube?.WatchUrl ?? string.Empty;
             tikTokSettings = settings.TikTok;
+            idleSeconds = settings.IdleSpeech?.Seconds ?? DefaultIdleSpeechSeconds;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException)
         {
@@ -158,7 +163,8 @@ public partial class App : System.Windows.Application
             createYouTubeSource,
             youtubeWatchUrl,
             createTikTokSource,
-            tikTokUsername);
+            tikTokUsername,
+            TimeSpan.FromSeconds(idleSeconds));
         MainWindow = window;
         window.Show();
     }
@@ -212,7 +218,7 @@ public partial class App : System.Windows.Application
         var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         var json = File.ReadAllText(path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        return settings ?? new AppSettings(null, null, null, null, null, null, null);
+        return settings ?? new AppSettings(null, null, null, null, null, null, null, null);
     }
 
     /// <summary>設定値の欠落を空文字や空リストに置き換えてペルソナ設定を作る。</summary>
@@ -231,10 +237,14 @@ public partial class App : System.Windows.Application
         YouTubeSettings? YouTube,
         TikTokSettings? TikTok,
         VoiceVoxSettings? VoiceVox,
-        SubtitleSettings? Subtitle);
+        SubtitleSettings? Subtitle,
+        IdleSpeechSettings? IdleSpeech);
 
     /// <summary>字幕サーバーの設定。待ち受けポート（省略時 8765）。</summary>
     private sealed record SubtitleSettings(int? Port);
+
+    /// <summary>アイドルトークの設定。コメントがこの秒数来なければ独り言を話す（0 以下で無効）。省略時 180。</summary>
+    private sealed record IdleSpeechSettings(int? Seconds);
 
     /// <summary>VOICEVOX 関連の設定。エンジンの URL とスタイル ID。</summary>
     private sealed record VoiceVoxSettings(string? BaseUrl, int? SpeakerId);

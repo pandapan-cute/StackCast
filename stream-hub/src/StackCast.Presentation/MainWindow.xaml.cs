@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private const int MaxPendingAutoReplies = 5;
     private const int MaxHistoryTurns = 10;
     private static readonly TimeSpan MaxAutoReplyCommentAge = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan IdleCheckInterval = TimeSpan.FromSeconds(1);
 
     private readonly IStackChanController _stackChan;
     private readonly GenerateReplyUseCase _generateReply;
@@ -39,6 +40,15 @@ public partial class MainWindow : Window
         });
     private readonly CancellationTokenSource _replyCts = new();
     private readonly Task _replyWorker;
+    private readonly TimeSpan _idleSpeechInterval;
+    private readonly CancellationTokenSource _idleCts = new();
+    private readonly Task _idleWorker;
+
+    /// <summary>字幕と音声の再生を 1 件ずつに保つゲート。返答とアイドル発話が同時に話さないようにする。</summary>
+    private readonly SemaphoreSlim _speechGate = new(1, 1);
+
+    /// <summary>直近のコメント受信時刻。アイドル発話の待ち時間の起点。</summary>
+    private DateTimeOffset _lastCommentAt = DateTimeOffset.UtcNow;
     private CancellationTokenSource? _youTubeCts;
     private CancellationTokenSource? _tikTokCts;
 
@@ -51,6 +61,7 @@ public partial class MainWindow : Window
     /// <param name="youtubeWatchUrl">初期表示する配信 URL。</param>
     /// <param name="createTikTokSource">ユーザー名または URL から TikTok コメント取得元を作る。認識できなければ null を返す。</param>
     /// <param name="tikTokUsername">初期表示する TikTok ユーザー名。</param>
+    /// <param name="idleSpeechInterval">コメント取得中にこの時間コメントが来なければ独り言を話す。0 以下で無効。</param>
     public MainWindow(
         IStackChanController stackChan,
         GenerateReplyUseCase generateReply,
@@ -60,7 +71,8 @@ public partial class MainWindow : Window
         Func<string, ICommentSource?> createCommentSource,
         string youtubeWatchUrl,
         Func<string, ICommentSource?> createTikTokSource,
-        string tikTokUsername)
+        string tikTokUsername,
+        TimeSpan idleSpeechInterval)
     {
         _stackChan = stackChan;
         _generateReply = generateReply;
@@ -69,11 +81,15 @@ public partial class MainWindow : Window
         _persona = persona;
         _createCommentSource = createCommentSource;
         _createTikTokSource = createTikTokSource;
+        _idleSpeechInterval = idleSpeechInterval;
         InitializeComponent();
         YouTubeUrlTextBox.Text = youtubeWatchUrl;
         TikTokUserTextBox.Text = tikTokUsername;
         CommentList.ItemsSource = _commentLines;
         _replyWorker = RunAutoReplyAsync(_replyQueue.Reader, _replyCts.Token);
+        _idleWorker = idleSpeechInterval > TimeSpan.Zero
+            ? RunIdleSpeechAsync(_idleCts.Token)
+            : Task.CompletedTask;
     }
 
     /// <summary>
@@ -250,22 +266,79 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 返答を字幕に出し、音声を再生する。字幕は次の返答が来るまで残す。字幕の失敗は音声再生を妨げず、状態欄に表示する。
-    /// 返答は 1 件ずつ呼ぶ（自動返信ワーカーと手動返答の両方が呼ぶため音声の重なりを避ける）。
+    /// 字幕と音声は共通のゲートで 1 件ずつ扱い、返答とアイドル発話が重ならないようにする。
     /// </summary>
     private async Task PresentReplyAsync(SubtitleCard card, CancellationToken cancellationToken)
     {
-        var shown = await _subtitles.ShowAsync(card, cancellationToken);
-        if (!shown.IsSuccess)
+        await _speechGate.WaitAsync(cancellationToken);
+        try
         {
-            StatusText.Text = $"字幕の表示に失敗: {shown.Stage} / {shown.Error}";
+            var shown = await _subtitles.ShowAsync(card, cancellationToken);
+            if (!shown.IsSuccess)
+            {
+                StatusText.Text = $"字幕の表示に失敗: {shown.Stage} / {shown.Error}";
+            }
+
+            StatusText.Text = "返答を音声で再生中...";
+            var spoken = await _speakText.ExecuteAsync(card.ReplyText, cancellationToken);
+            if (!spoken.IsSuccess)
+            {
+                StatusText.Text = $"返答は表示しましたが音声に失敗: {spoken.Stage} / {spoken.Error}";
+            }
+        }
+        finally
+        {
+            _speechGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// コメント取得中に、設定した時間コメントが来なければ今日のテーマで独り言を話す。
+    /// 取得を停止している間は待ち時間を数えず、再開した時点から数える。
+    /// </summary>
+    private async Task RunIdleSpeechAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(IdleCheckInterval, cancellationToken);
+                if (!IsCommentFetchRunning)
+                {
+                    _lastCommentAt = DateTimeOffset.UtcNow;
+                    continue;
+                }
+
+                if (DateTimeOffset.UtcNow - _lastCommentAt < _idleSpeechInterval)
+                {
+                    continue;
+                }
+
+                await SpeakIdleAsync(cancellationToken);
+                _lastCommentAt = DateTimeOffset.UtcNow;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // ウィンドウ終了による正常な中断。
+        }
+    }
+
+    /// <summary>
+    /// 独り言を生成し、字幕と音声で出す。作者名とコメントは持たないので字幕には本文だけを出す。
+    /// </summary>
+    private async Task SpeakIdleAsync(CancellationToken cancellationToken)
+    {
+        StatusText.Text = "アイドル発話を生成中...";
+        var generated = await _generateReply.GenerateIdleAsync(_persona, cancellationToken);
+        if (!generated.IsSuccess || generated.Value is null)
+        {
+            StatusText.Text = $"アイドル発話の生成に失敗: {generated.Stage} / {generated.Error}";
+            return;
         }
 
-        StatusText.Text = "返答を音声で再生中...";
-        var spoken = await _speakText.ExecuteAsync(card.ReplyText, cancellationToken);
-        if (!spoken.IsSuccess)
-        {
-            StatusText.Text = $"返答は表示しましたが音声に失敗: {spoken.Stage} / {spoken.Error}";
-        }
+        ReplyText.Text = generated.Value.Text;
+        await PresentReplyAsync(new SubtitleCard(null, null, generated.Value.Text), cancellationToken);
     }
 
     /// <summary>
@@ -344,12 +417,18 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowAndQueueComment(LiveComment comment)
     {
+        _lastCommentAt = DateTimeOffset.UtcNow;
         AddComment(comment);
         _replyQueue.Writer.TryWrite(comment);
     }
 
     /// <summary>
-    /// ウィンドウを閉じる際に YouTube と TikTok のコメント取得、自動返信ワーカーを止める。
+    /// コメント取得元が動いているかどうか。アイドル発話の待ち時間を数えるかの判定に使う。
+    /// </summary>
+    private bool IsCommentFetchRunning => _youTubeCts is not null || _tikTokCts is not null;
+
+    /// <summary>
+    /// ウィンドウを閉じる際に YouTube と TikTok のコメント取得、自動返信ワーカー、アイドル発話を止める。
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {
@@ -357,6 +436,7 @@ public partial class MainWindow : Window
         _tikTokCts?.Cancel();
         _replyQueue.Writer.TryComplete();
         _replyCts.Cancel();
+        _idleCts.Cancel();
         base.OnClosed(e);
     }
 }
