@@ -249,7 +249,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 返答を字幕に出し、音声を再生してから字幕を消す。字幕の失敗は音声再生を妨げず、状態欄に表示する。
+    /// 返答を字幕に出し、音声を再生する。字幕は次の返答が来るまで残す。字幕の失敗は音声再生を妨げず、状態欄に表示する。
     /// 返答は 1 件ずつ呼ぶ（自動返信ワーカーと手動返答の両方が呼ぶため音声の重なりを避ける）。
     /// </summary>
     private async Task PresentReplyAsync(SubtitleCard card, CancellationToken cancellationToken)
@@ -265,11 +265,6 @@ public partial class MainWindow : Window
         if (!spoken.IsSuccess)
         {
             StatusText.Text = $"返答は表示しましたが音声に失敗: {spoken.Stage} / {spoken.Error}";
-        }
-
-        if (shown.IsSuccess)
-        {
-            await _subtitles.ClearAsync(cancellationToken);
         }
     }
 
