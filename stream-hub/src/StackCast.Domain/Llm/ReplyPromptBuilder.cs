@@ -24,7 +24,7 @@ public static class ReplyPromptBuilder
 
     private const string IdleRuleText =
         "【ルール】\n" +
-        "- 視聴者に向けて、今日のテーマに沿った短い独り言か呼びかけを1〜2文で話す。\n" +
+        "- 視聴者に向けて、今日のテーマ（サブテーマがあれば組み合わせて）に沿った短い独り言か呼びかけを1〜2文で話す。\n" +
         "- 質問への回答ではないので、答えを求める形にしすぎない。\n" +
         "- 文は必ず最後まで書き切る。英語では話さない。";
 
@@ -76,10 +76,11 @@ public static class ReplyPromptBuilder
     }
 
     /// <summary>
-    /// コメントがない時間に、今日のテーマを話題とした独り言用のプロンプトを組み立てる。
+    /// コメントがない時間に、今日のテーマ（と指定があればサブテーマ）を話題とした独り言用のプロンプトを組み立てる。
     /// </summary>
     /// <param name="persona">ペルソナ設定。</param>
-    public static string BuildIdlePrompt(PersonaSettings persona)
+    /// <param name="subTheme">今回の独り言に組み合わせるサブテーマ。null なら今日のテーマだけを使う。</param>
+    public static string BuildIdlePrompt(PersonaSettings persona, string? subTheme = null)
     {
         var builder = new StringBuilder();
         AppendPersonaSections(builder, persona);
@@ -89,8 +90,24 @@ public static class ReplyPromptBuilder
             builder.AppendLine($"【今日のテーマ】{persona.DailyTheme}");
         }
 
+        if (!string.IsNullOrWhiteSpace(subTheme))
+        {
+            builder.AppendLine($"【サブテーマ】{subTheme}");
+        }
+
         builder.Append(IdleRuleText);
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// サブテーマの候補から空の項目を除き、ランダムに 1 つ選ぶ。候補が無ければ null を返す。
+    /// </summary>
+    /// <param name="subThemes">サブテーマの候補。</param>
+    /// <param name="random">乱数源。</param>
+    public static string? PickSubTheme(IReadOnlyList<string> subThemes, Random random)
+    {
+        var candidates = subThemes.Where(theme => !string.IsNullOrWhiteSpace(theme)).ToList();
+        return candidates.Count == 0 ? null : candidates[random.Next(candidates.Count)];
     }
 
     /// <summary>

@@ -4,7 +4,40 @@ namespace StackCast.UnitTests.Llm;
 
 public class ReplyPromptBuilderTests
 {
-    private static readonly PersonaSettings NoEndingPersona = new("", "", "", [], "");
+    private static readonly PersonaSettings NoEndingPersona = new("", "", "", [], "", []);
+
+    [Fact]
+    public void 独り言のプロンプトにはサブテーマが指定されたときだけ含まれる()
+    {
+        var persona = new PersonaSettings("", "", "", [], "今日はゲーム", []);
+
+        var withSub = ReplyPromptBuilder.BuildIdlePrompt(persona, "夢の話");
+        var withoutSub = ReplyPromptBuilder.BuildIdlePrompt(persona);
+
+        Assert.Contains("【今日のテーマ】今日はゲーム", withSub);
+        Assert.Contains("【サブテーマ】夢の話", withSub);
+        Assert.DoesNotContain("【サブテーマ】", withoutSub);
+    }
+
+    [Fact]
+    public void サブテーマは候補が空か空白だけならnullになる()
+    {
+        var random = new Random(0);
+
+        Assert.Null(ReplyPromptBuilder.PickSubTheme([], random));
+        Assert.Null(ReplyPromptBuilder.PickSubTheme(["", "  "], random));
+    }
+
+    [Fact]
+    public void サブテーマは空の候補を除いた中から選ばれる()
+    {
+        var random = new Random(0);
+
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.Equal("休日", ReplyPromptBuilder.PickSubTheme(["", "休日", " "], random));
+        }
+    }
 
     [Fact]
     public void 直前の会話は直近3件だけがプロンプトに入る()
@@ -24,7 +57,7 @@ public class ReplyPromptBuilderTests
     [Fact]
     public void 語尾が既に付いている返答には語尾を二重に付けない()
     {
-        var persona = new PersonaSettings("", "", "なのだ", [], "");
+        var persona = new PersonaSettings("", "", "なのだ", [], "", []);
 
         var once = ReplyPromptBuilder.ApplyToneEnding("こんにちは。", persona);
         var twice = ReplyPromptBuilder.ApplyToneEnding(once, persona);

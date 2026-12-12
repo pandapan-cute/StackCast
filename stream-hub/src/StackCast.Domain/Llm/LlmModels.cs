@@ -10,12 +10,14 @@ namespace StackCast.Domain.Llm;
 /// <param name="EndingRule">語尾ルール。</param>
 /// <param name="NgWords">禁止ワード。</param>
 /// <param name="DailyTheme">今日のテーマ。</param>
+/// <param name="SubThemes">サブテーマの候補。独り言のたびに 1 つ選び、今日のテーマと組み合わせる。</param>
 public sealed record PersonaSettings(
     string SystemPrompt,
     string CharacterSetting,
     string EndingRule,
     IReadOnlyList<string> NgWords,
-    string DailyTheme);
+    string DailyTheme,
+    IReadOnlyList<string> SubThemes);
 
 /// <summary>視聴者のコメント 1 件。</summary>
 /// <param name="Author">投稿者名。</param>

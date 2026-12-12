@@ -43,7 +43,8 @@ public sealed class GenerateReplyUseCase
     /// <param name="cancellationToken">キャンセルトークン。</param>
     public async Task<Result<ReplyDraft>> GenerateIdleAsync(PersonaSettings persona, CancellationToken cancellationToken)
     {
-        var prompt = ReplyPromptBuilder.BuildIdlePrompt(persona);
+        var subTheme = ReplyPromptBuilder.PickSubTheme(persona.SubThemes, Random.Shared);
+        var prompt = ReplyPromptBuilder.BuildIdlePrompt(persona, subTheme);
         return await GenerateDraftAsync(prompt, persona, cancellationToken);
     }
 

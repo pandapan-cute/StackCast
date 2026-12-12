@@ -227,7 +227,8 @@ public partial class App : System.Windows.Application
         dto?.CharacterSetting ?? string.Empty,
         dto?.EndingRule ?? string.Empty,
         dto?.NgWords ?? [],
-        dto?.DailyTheme ?? string.Empty);
+        dto?.DailyTheme ?? string.Empty,
+        dto?.SubThemes ?? []);
 
     /// <summary>設定ファイルの最上位構造。</summary>
     private sealed record AppSettings(
@@ -261,12 +262,13 @@ public partial class App : System.Windows.Application
     /// <summary>Gemini 関連の設定。API キーは含めない（環境変数で渡す）。</summary>
     private sealed record GeminiSettings(string? ModelName);
 
-    /// <summary>ペルソナ設定。すべて任意項目。</summary>
+    /// <summary>ペルソナ設定。すべて任意項目。SubThemes は独り言のたびに 1 つ選んで今日のテーマと組み合わせる。</summary>
     private sealed record PersonaSettingsDto(
         string? SystemPrompt,
         string? CharacterSetting,
         string? EndingRule,
         List<string>? NgWords,
-        string? DailyTheme);
+        string? DailyTheme,
+        List<string>? SubThemes);
 }
 
