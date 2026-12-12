@@ -77,6 +77,7 @@ async function connectToLive() {
   } catch (err) {
     send({ type: 'error', message: `接続に失敗しました: ${describeError(err)}` });
     shutdown(1);
+    return;
   }
 }
 
@@ -103,13 +104,13 @@ wss.on('error', (err) => {
 
 process.on('SIGTERM', () => shutdown(0));
 
-// ライブラリ内部のメッセージ解析で、一部のイベントが例外になることがある（例: getTopViewerAttributes）。
+// ライブラリ内部のメッセージ解析で、一部のイベントが例外になることがある。
 // 1 件の解析失敗で配信取得全体を止めないよう、エラーとして通知して継続する。
-process.on('uncaughtException', (err) => {
+// legacy 版は roomUser（視聴者数）の解析で常に失敗する既知の問題があるため、その例外は通知せずログのみにする。
+function reportParseError(err) {
   console.error(err);
+  if (String(err?.stack ?? '').includes('getTopViewerAttributes')) return;
   send({ type: 'error', message: `解析エラー: ${describeError(err)}` });
-});
-process.on('unhandledRejection', (reason) => {
-  console.error(reason);
-  send({ type: 'error', message: `解析エラー: ${describeError(reason)}` });
-});
+}
+process.on('uncaughtException', reportParseError);
+process.on('unhandledRejection', reportParseError);

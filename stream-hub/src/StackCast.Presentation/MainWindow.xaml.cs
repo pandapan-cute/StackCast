@@ -49,6 +49,12 @@ public partial class MainWindow : Window
 
     /// <summary>直近のコメント受信時刻。アイドル発話の待ち時間の起点。</summary>
     private DateTimeOffset _lastCommentAt = DateTimeOffset.UtcNow;
+
+    /// <summary>直近の活動（コメント・入室）の時刻。null は活動がまだ無いことを表す。</summary>
+    private DateTimeOffset? _lastActivityAt;
+
+    /// <summary>この時間より前の活動しか無ければ、誰も見ていないとみなしてアイドル発話をしない。</summary>
+    private static readonly TimeSpan IdleActivityWindow = TimeSpan.FromMinutes(3);
     private CancellationTokenSource? _youTubeCts;
     private CancellationTokenSource? _tikTokCts;
 
@@ -344,6 +350,12 @@ public partial class MainWindow : Window
                     continue;
                 }
 
+                // 直近の活動（コメント・入室）が無い、または古い間は誰も見ていないとみなして話さない。
+                if (_lastActivityAt is not { } lastActivity || DateTimeOffset.UtcNow - lastActivity > IdleActivityWindow)
+                {
+                    continue;
+                }
+
                 await SpeakIdleAsync(cancellationToken);
                 _lastCommentAt = DateTimeOffset.UtcNow;
             }
@@ -447,7 +459,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowAndQueueComment(LiveComment comment)
     {
-        // 入室はアイドル発話の判定に含めない（発言ではないため）。
+        // 入室は「人がいる」の判定には含めるが、無言の待ち時間のリセットには含めない（発言ではないため）。
+        _lastActivityAt = DateTimeOffset.UtcNow;
         if (comment.Kind == CommentKind.Chat)
         {
             _lastCommentAt = DateTimeOffset.UtcNow;
