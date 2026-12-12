@@ -243,9 +243,9 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                if (comment.Kind == CommentKind.Join)
+                if (comment.Kind is CommentKind.Join or CommentKind.Gift)
                 {
-                    await PresentJoinGreetingAsync(comment, cancellationToken);
+                    await PresentGreetingAsync(comment, cancellationToken);
                     continue;
                 }
 
@@ -277,16 +277,19 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 入室した視聴者への挨拶を今日のテーマ付きで生成し、表情と字幕・音声に反映する。
+    /// 入室・ギフトした視聴者への挨拶（お礼）を今日のテーマ付きで生成し、表情と字幕・音声に反映する。
     /// 会話履歴には入れない（視聴者の発言ではないため）。
     /// </summary>
-    private async Task PresentJoinGreetingAsync(LiveComment comment, CancellationToken cancellationToken)
+    private async Task PresentGreetingAsync(LiveComment comment, CancellationToken cancellationToken)
     {
-        StatusText.Text = $"{comment.Author} さんの入室に挨拶を生成中...";
-        var generated = await _generateReply.GenerateJoinGreetingAsync(_persona, comment.Author, cancellationToken);
+        var isGift = comment.Kind == CommentKind.Gift;
+        StatusText.Text = $"{comment.Author} さんへの{(isGift ? "お礼" : "挨拶")}を生成中...";
+        var generated = isGift
+            ? await _generateReply.GenerateGiftThanksAsync(_persona, comment.Author, comment.Text, cancellationToken)
+            : await _generateReply.GenerateJoinGreetingAsync(_persona, comment.Author, cancellationToken);
         if (!generated.IsSuccess || generated.Value is null)
         {
-            StatusText.Text = $"入室の挨拶に失敗: {generated.Stage} / {generated.Error}";
+            StatusText.Text = $"{(isGift ? "お礼" : "入室の挨拶")}に失敗: {generated.Stage} / {generated.Error}";
             return;
         }
 
@@ -294,8 +297,8 @@ public partial class MainWindow : Window
         ReplyText.Text = draft.Text;
         var sent = await _stackChan.SetExpressionAsync(draft.Expression, cancellationToken);
         StatusText.Text = sent.IsSuccess
-            ? $"{comment.Author} さんに挨拶しました（表情: {draft.Expression}）。"
-            : $"挨拶は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
+            ? $"{comment.Author} さんに{(isGift ? "お礼" : "挨拶")}しました（表情: {draft.Expression}）。"
+            : $"{(isGift ? "お礼" : "挨拶")}は生成しましたが表情の送信に失敗: {sent.Stage} / {sent.Error}";
 
         await PresentReplyAsync(new SubtitleCard(comment.Author, comment.Text, draft.Text), cancellationToken);
     }

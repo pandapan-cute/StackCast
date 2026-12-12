@@ -34,6 +34,12 @@ public static class ReplyPromptBuilder
         "- 今日のテーマを一言添えて、話の入り口を作る。\n" +
         "- 1〜2文の短い日本語の口語にする。文は必ず最後まで書き切る。英語では話さない。";
 
+    private const string GiftRuleText =
+        "【ルール】\n" +
+        "- ギフトを送ってくれた人の名前を呼び、ギフトのお礼を言う。\n" +
+        "- 嬉しさが伝わるように、短く元気な口調にする。\n" +
+        "- 1〜2文の短い日本語の口語にする。文は必ず最後まで書き切る。英語では話さない。";
+
     /// <summary>語尾ルール適用時に一旦取り除き、後で付け直す句読点。</summary>
     private static readonly string[] TrailingPunctuations = ["。", "！", "？", "!", "?", ".", "、"];
 
@@ -121,6 +127,21 @@ public static class ReplyPromptBuilder
         AppendPersonaSections(builder, persona);
         builder.AppendLine($"【状況】{viewerName} さんが配信に入室した。");
         builder.Append(JoinRuleText);
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// ギフトを送ってくれた視聴者へのお礼用プロンプトを組み立てる。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定。</param>
+    /// <param name="viewerName">ギフトを送った視聴者の表示名。</param>
+    /// <param name="giftText">ギフトの内容（例: ギフト「バラ」×3を送りました）。</param>
+    public static string BuildGiftPrompt(PersonaSettings persona, string viewerName, string giftText)
+    {
+        var builder = new StringBuilder();
+        AppendPersonaSections(builder, persona);
+        builder.AppendLine($"【状況】{viewerName} さんが{giftText}。");
+        builder.Append(GiftRuleText);
         return builder.ToString();
     }
 

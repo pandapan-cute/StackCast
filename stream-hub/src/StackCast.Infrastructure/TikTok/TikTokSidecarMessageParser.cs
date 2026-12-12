@@ -10,6 +10,7 @@ public enum TikTokSidecarEventKind
 {
     Chat,
     Join,
+    Gift,
     Status,
     Error,
     Unknown,
@@ -42,6 +43,8 @@ public static class TikTokSidecarMessageParser
                 return ParseChat(root, receivedAt);
             case "member":
                 return ParseMember(root, receivedAt);
+            case "gift":
+                return ParseGift(root, receivedAt);
             case "status":
                 return new TikTokSidecarEvent(TikTokSidecarEventKind.Status, null, ReadString(root, "state"));
             case "error":
@@ -67,6 +70,17 @@ public static class TikTokSidecarMessageParser
     {
         var comment = BuildComment(root, receivedAt, "（入室しました）", CommentKind.Join);
         return new TikTokSidecarEvent(TikTokSidecarEventKind.Join, comment, null);
+    }
+
+    private static TikTokSidecarEvent ParseGift(JsonElement root, DateTimeOffset receivedAt)
+    {
+        var giftName = ReadString(root, "giftName");
+        var count = int.TryParse(ReadString(root, "repeatCount"), out var parsed) && parsed > 0 ? parsed : 1;
+        var text = string.IsNullOrWhiteSpace(giftName)
+            ? "ギフトを送りました"
+            : $"ギフト「{giftName}」×{count}を送りました";
+        var comment = BuildComment(root, receivedAt, text, CommentKind.Gift);
+        return new TikTokSidecarEvent(TikTokSidecarEventKind.Gift, comment, null);
     }
 
     private static LiveComment BuildComment(JsonElement root, DateTimeOffset receivedAt, string text, CommentKind kind)

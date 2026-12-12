@@ -63,6 +63,23 @@ public sealed class GenerateReplyUseCase
         return await GenerateDraftAsync(prompt, persona, cancellationToken);
     }
 
+    /// <summary>
+    /// ギフトを送ってくれた視聴者へのお礼を生成する。
+    /// </summary>
+    /// <param name="persona">ペルソナ設定（今日のテーマを含む）。</param>
+    /// <param name="viewerName">ギフトを送った視聴者の表示名。</param>
+    /// <param name="giftText">ギフトの内容。</param>
+    /// <param name="cancellationToken">キャンセルトークン。</param>
+    public async Task<Result<ReplyDraft>> GenerateGiftThanksAsync(
+        PersonaSettings persona,
+        string viewerName,
+        string giftText,
+        CancellationToken cancellationToken)
+    {
+        var prompt = ReplyPromptBuilder.BuildGiftPrompt(persona, viewerName, giftText);
+        return await GenerateDraftAsync(prompt, persona, cancellationToken);
+    }
+
     private async Task<Result<ReplyDraft>> GenerateDraftAsync(string prompt, PersonaSettings persona, CancellationToken cancellationToken)
     {
         var generated = await _llmClient.GenerateReplyJsonAsync(prompt, cancellationToken);

@@ -56,6 +56,23 @@ public class TikTokSidecarMessageParserTests
     }
 
     [Fact]
+    public void giftメッセージはギフト名と個数を含むGiftのLiveCommentにする()
+    {
+        const string json = """
+            {"type":"gift","msgId":"g1","userId":"u3","uniqueId":"dave_id","nickname":"Dave","createTime":"1700000003000","giftName":"Rose","repeatCount":"3"}
+            """;
+
+        var parsed = TikTokSidecarMessageParser.Parse(json, ReceivedAt);
+
+        Assert.Equal(TikTokSidecarEventKind.Gift, parsed.Kind);
+        Assert.NotNull(parsed.Comment);
+        Assert.Equal(CommentKind.Gift, parsed.Comment.Kind);
+        Assert.Equal("g1", parsed.Comment.Id);
+        Assert.Equal("Dave", parsed.Comment.Author);
+        Assert.Equal("ギフト「Rose」×3を送りました", parsed.Comment.Text);
+    }
+
+    [Fact]
     public void statusとerrorは詳細文字列として返し_本文の無いchatはUnknownになる()
     {
         var status = TikTokSidecarMessageParser.Parse("""{"type":"status","state":"streamEnd"}""", ReceivedAt);

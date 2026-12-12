@@ -67,6 +67,20 @@ async function connectToLive() {
       createTime: data.createTime ?? null,
     });
   });
+  connection.on('gift', (data) => {
+    // コンボギフト（giftType 1）は連打ごとに届くため、連打が終わった最後の 1 件だけ送る。
+    if (data.giftDetails?.giftType === 1 && !data.repeatEnd) return;
+    send({
+      type: 'gift',
+      msgId: data.msgId ?? null,
+      userId: data.userId ?? null,
+      uniqueId: data.uniqueId ?? null,
+      nickname: data.nickname ?? null,
+      createTime: data.createTime ?? null,
+      giftName: data.giftDetails?.giftName ?? null,
+      repeatCount: data.repeatCount ?? 1,
+    });
+  });
   connection.on('streamEnd', () => send({ type: 'status', state: 'streamEnd' }));
   connection.on('disconnected', () => send({ type: 'status', state: 'disconnected' }));
   connection.on('error', (err) => send({ type: 'error', message: describeError(err) }));

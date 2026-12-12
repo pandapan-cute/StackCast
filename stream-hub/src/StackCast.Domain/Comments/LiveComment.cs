@@ -18,6 +18,9 @@ public enum CommentKind
 
     /// <summary>配信への入室。</summary>
     Join,
+
+    /// <summary>ギフトの送信。</summary>
+    Gift,
 }
 
 /// <summary>配信元から取得した視聴者コメント 1 件。</summary>

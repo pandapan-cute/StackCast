@@ -214,7 +214,7 @@ public sealed class TikTokSidecarCommentSource : ICommentSource, IDisposable
 
         switch (parsed.Kind)
         {
-            case TikTokSidecarEventKind.Chat or TikTokSidecarEventKind.Join when parsed.Comment is { } comment:
+            case TikTokSidecarEventKind.Chat or TikTokSidecarEventKind.Join or TikTokSidecarEventKind.Gift when parsed.Comment is { } comment:
                 _queue.Enqueue(comment);
                 break;
             case TikTokSidecarEventKind.Status when parsed.Detail == "streamEnd":
